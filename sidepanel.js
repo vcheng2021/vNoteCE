@@ -84,7 +84,6 @@ const copyBtn = document.getElementById("copy-btn");
 const downloadBtn = document.getElementById("download-btn");
 const emailBtn = document.getElementById("email-btn");
 const shareBtn = document.getElementById("share-btn");
-const defaultModeSelect = document.getElementById("default-mode-select");
 const clearHighlightsBtn = document.getElementById("clear-highlights");
 const resetCaptureBtn = document.getElementById("reset-capture");
 const brushSizeInput = document.getElementById("brush-size");
@@ -96,6 +95,8 @@ const zoomOutBtn = document.getElementById("zoom-out");
 const previewWrapper = document.querySelector(".preview-wrapper");
 const previewStage = document.querySelector(".preview-frame");
 const startCaptureBtn = document.getElementById("start-capture");
+const actionsToggle = document.getElementById("actions-toggle");
+const actionsPane = document.getElementById("accordion-actions");
 
 const MODE_LABELS = {
   freeform: "Freeform",
@@ -144,31 +145,8 @@ let textActive = false; // whether the text overlay is currently open
 let textPosition = null; // natural coords where text will be placed
 let editingTextIndex = null; // index of text annotation being edited (null when creating)
 
-// --- Default capture mode (persisted) ---
-chrome.storage.local.get({ defaultCaptureMode: "rectangle" }, (res) => {
-  const savedMode = config.capture.modes.includes(res.defaultCaptureMode)
-    ? res.defaultCaptureMode
-    : config.capture.defaultMode;
-  defaultModeSelect.value = savedMode;
-  modeBadge.textContent = MODE_LABELS[savedMode] || savedMode;
-});
-
-defaultModeSelect.addEventListener("change", () => {
-  const chosen = defaultModeSelect.value;
-  chrome.storage.local.set({ defaultCaptureMode: chosen }, () => {
-    statusEl.textContent = `Default set to ${MODE_LABELS[chosen] || chosen}`;
-  });
-});
-
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes.defaultCaptureMode?.newValue) {
-    const updated = changes.defaultCaptureMode.newValue;
-    if (config.capture.modes.includes(updated)) {
-      defaultModeSelect.value = updated;
-      modeBadge.textContent = MODE_LABELS[updated] || updated;
-    }
-  }
   if (changes[CONFIG_KEY]?.newValue) {
     // User settings changed elsewhere; apply live without restart.
     config = deepMerge(config, changes[CONFIG_KEY].newValue);
@@ -183,6 +161,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     highlightBrushSize = config.highlight.brushSize;
     currentZoom = config.viewer.defaultZoom;
     applySettingsToUI();
+    applyMarkupIconVisibility();
     syncColorChips();
     redrawAllHighlights();
     applyZoom();
@@ -850,6 +829,59 @@ for (const shapeId of HIGHLIGHT_SHAPES) {
   });
 }
 
+// Apply markup icon visibility from config (config.highlight.markupIcons / features / sliders).
+function applyMarkupIconVisibility() {
+  const icons = config.highlight.markupIcons || {};
+  const features = config.highlight.features || {};
+  const sliders = config.highlight.sliders || {};
+  const toggle = (id, visible) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = visible !== false ? "" : "none";
+  };
+
+  // Markup toolbar icons
+  toggle("start-capture", icons.capture !== false && features.showMarkupOptions !== false);
+  toggle("shape-pen", icons.pen !== false && features.showMarkupOptions !== false);
+  toggle("shape-rect", icons.rect !== false && features.showMarkupOptions !== false);
+  toggle("shape-circle", icons.circle !== false && features.showMarkupOptions !== false);
+  toggle("shape-oval", icons.oval !== false && features.showMarkupOptions !== false);
+  toggle("shape-text", icons.text !== false && features.showMarkupOptions !== false);
+  toggle("shape-erase", icons.erase !== false && features.showMarkupOptions !== false);
+  toggle("clear-highlights", icons.clear !== false && features.showMarkupOptions !== false);
+  toggle("reset-capture", icons.reset !== false && features.showMarkupOptions !== false);
+
+  // Header controls — only actions-toggle remains in the toolbar; info moved into the 3-dots menu.
+  toggle("actions-toggle", features.showActionsButton !== false);
+  toggle("info-btn", features.showInfoButton !== false);
+
+  // Actions pane buttons
+  toggle("copy-btn", features.showCopyButton !== false);
+  toggle("download-btn", features.showDownloadButton !== false);
+  toggle("email-btn", features.showEmailButton !== false);
+  toggle("share-btn", features.showShareButton !== false);
+  toggle("more-features-btn", features.showMoreFeaturesButton !== false);
+
+  // Zoom bar
+  const zoomBar = document.querySelector(".viewer-controls");
+  if (zoomBar) zoomBar.style.display = features.showZoomBar !== false ? "" : "none";
+
+  // Sliders inside options pane
+  const noteSizeRow = document.getElementById("slider-note-size");
+  const brushSizeRow = document.getElementById("slider-brush-size");
+  const opacityRow = document.getElementById("slider-opacity");
+  if (noteSizeRow) noteSizeRow.style.display = sliders.showNoteSize !== false ? "" : "none";
+  if (brushSizeRow) brushSizeRow.style.display = sliders.showBrushSize !== false ? "" : "none";
+  if (opacityRow) opacityRow.style.display = sliders.showOpacity !== false ? "" : "none";
+
+  // Whole panes
+  const optionsPane = document.getElementById("accordion-options");
+  const actionsPane = document.getElementById("accordion-actions");
+  const highlightPane = document.getElementById("accordion-highlight");
+  if (optionsPane) optionsPane.style.display = features.showOptionsPane !== false ? "" : "none";
+  if (actionsPane) actionsPane.style.display = features.showActionsPane !== false ? "" : "none";
+  if (highlightPane) highlightPane.style.display = features.showMarkupOptions !== false ? "" : "none";
+}
+
 for (const [colorId, colorValue] of Object.entries(HIGHLIGHT_COLORS)) {
   const chip = document.getElementById(`color-${colorId}`);
   if (!chip) continue;
@@ -1264,33 +1296,60 @@ function initPan() {
 
 // --- Bootstrap ---
 function initAccordions() {
-  const panels = [
-    { header: "accordion-highlight-header", content: "accordion-highlight-content" },
-    { header: "accordion-actions-header", content: "accordion-actions-content" },
-  ];
-
-  for (const { header, content } of panels) {
-    const h = document.getElementById(header);
-    const c = document.getElementById(content);
-    if (!h || !c) continue;
-
-    const toggle = () => {
-      const expanded = h.classList.toggle("expanded");
-      h.setAttribute("aria-expanded", expanded);
-      c.classList.toggle("open", expanded);
-    };
-
-    h.addEventListener("click", toggle);
-    // Start collapsed (default)
-    h.classList.remove("expanded");
-    h.setAttribute("aria-expanded", "false");
-    c.classList.remove("open");
+  // Markup options starts open (no header to toggle).
+  const highlightContent = document.getElementById("accordion-highlight-content");
+  if (highlightContent) {
+    highlightContent.style.maxHeight = "none";
+    highlightContent.style.padding = "10px 12px";
   }
+
+  // Options pane (sliders) starts closed; toggled by the 3-dots button top right.
+  const optionsPane = document.getElementById("accordion-options");
+  const optionsContent = document.getElementById("accordion-options-content");
+  if (optionsPane) optionsPane.classList.remove("open");
+  if (optionsContent) {
+    optionsContent.style.maxHeight = "none";
+    optionsContent.style.padding = "10px 12px";
+  }
+
+  // Actions pane starts closed; toggled by the same 3-dots button.
+  const actionsPane = document.getElementById("accordion-actions");
+  if (actionsPane) actionsPane.classList.remove("open");
+
+  const actionsToggle = document.getElementById("actions-toggle");
+  const actionsContent = document.getElementById("accordion-actions-content");
+  if (actionsToggle && optionsPane && actionsPane && actionsContent && optionsContent) {
+    actionsToggle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = !optionsPane.classList.contains("open");
+      optionsPane.classList.toggle("open", open);
+      actionsPane.classList.toggle("open", open);
+      actionsToggle.setAttribute("aria-expanded", open);
+      if (open) {
+        optionsContent.style.maxHeight = "none";
+        actionsContent.style.maxHeight = "none";
+        optionsContent.style.padding = "10px 12px";
+        actionsContent.style.padding = "10px 12px";
+      }
+    });
+  }
+
+  // Clicking outside closes both panes.
+  document.addEventListener("click", (e) => {
+    if (!actionsToggle || !optionsPane || !actionsPane) return;
+    if ((optionsPane.classList.contains("open") || actionsPane.classList.contains("open")) &&
+        !optionsPane.contains(e.target) && !actionsPane.contains(e.target) && e.target !== actionsToggle) {
+      optionsPane.classList.remove("open");
+      actionsPane.classList.remove("open");
+      actionsToggle.setAttribute("aria-expanded", "false");
+    }
+  });
 }
 
 // Bootstrap: load config (with defaults + user overrides), then init UI.
 loadConfig().then(() => {
   applySettingsFromConfig();
+  applyMarkupIconVisibility();
   initHighlightCanvas();
   initPan();
   initAccordions();

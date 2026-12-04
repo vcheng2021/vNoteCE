@@ -32,7 +32,7 @@ CRExtension1/
 | `manifest.json` | Manifest V3 declaration: permissions (`activeTab`, `scripting`, `sidePanel`, `storage`), side panel path, background service worker, icons (16/48/128). |
 | `background.js` | Service worker entry point. Opens the side panel on icon click and on `START_CAPTURE`; captures the tab via `chrome.tabs.captureVisibleTab`; injects `content.js`; sends `START_LASSO` to the content script. |
 | `content.js` | Injected into the active tab. Creates a full-screen canvas overlay with a dimmed background; draws Rectangle/Freeform/Window selection; streams live preview frames (`LASSO_PREVIEW`) to the side panel; crops and writes the final PNG to the clipboard on release. |
-| `sidepanel.html` | Side panel markup: header, Start Capture button, mode selector, preview area with highlight canvas, controls (zoom, opacity, brush size, font size, colors), copy/download/email/share buttons. |
+| `sidepanel.html` | Side panel markup: single top toolbar frame with capture camera + shape icons inline left, color chips inline center, 3-dots Actions toggle right; capture pane fills the rest (preview + zoom bar below); sliders and Actions panes opened via the 3-dots button, closed by default; no frame titles on any pane. |
 | `sidepanel.js` | Side panel runtime: loads `config.json`, merges `chrome.storage.local` per-user overrides, renders preview, handles highlight drawing at natural resolution, composites copy/download, handles zoom & pan, persists default capture mode. |
 | `config.json` | Single source of truth for project defaults: capture defaults, highlight defaults, viewer zoom limits. Loaded live — no extension restart required. |
 

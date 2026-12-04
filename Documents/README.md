@@ -17,10 +17,10 @@ A Chrome Extension (Manifest V3) that lets you draw a lasso over any webpage and
 | **Copy to clipboard** | Copy the plain capture or the highlighted version. |
 | **Download PNG** | Save the capture (with highlights) as a PNG file. |
 | **Email / Share** | Paste into webmail (Gmail, Outlook) or share via the Web Share API. |
-| **Persistent default mode** | Your chosen default capture mode is saved across sessions. |
 | **Keyboard shortcuts** | `Esc` cancel, `R` rectangle, `F` freeform, `W` window. |
 | **Zoom & pan** | Zoom slider / +/- buttons scale only the capture panel; drag or scroll to pan within it. |
 | **Pro Version placeholder** | "More Features" button in the Actions panel (disabled, "Pro Version" tooltip). |
+| **Configurable UI** | Every toolbar icon, slider, color chip, and pane is individually hideable via `config.json` flags (`markupIcons`, `features`, `sliders`). |
 
 ---
 
@@ -64,6 +64,37 @@ Example `config.json`:
       "green": "#22c55e",
       "blue": "#2563eb",
       "black": "#0a0a0a"
+    },
+    "markupIcons": {
+      "capture": true,
+      "pen": true,
+      "rect": true,
+      "circle": true,
+      "oval": true,
+      "text": true,
+      "erase": true,
+      "clear": true,
+      "reset": true
+    },
+    "features": {
+      "showInfoButton": true,
+      "showActionsButton": true,
+      "showModeBadge": true,
+      "showStatusText": true,
+      "showCopyButton": true,
+      "showDownloadButton": true,
+      "showEmailButton": true,
+      "showShareButton": true,
+      "showMoreFeaturesButton": true,
+      "showZoomBar": true,
+      "showMarkupOptions": true,
+      "showOptionsPane": true,
+      "showActionsPane": true
+    },
+    "sliders": {
+      "showNoteSize": true,
+      "showBrushSize": true,
+      "showOpacity": true
     }
   },
   "viewer": {
@@ -171,14 +202,18 @@ While dragging, the selection is cropped from the screenshot, encoded as PNG, an
 
 The side panel opens when the extension icon is clicked or when a capture starts. It:
 
-* Provides the **📷 Start Capture** button to begin a capture.
+* Provides the **📷 Start Capture** button at the far left of a single top toolbar frame.
 * Listens for `LASSO_MODE_CHANGED` and `LASSO_PREVIEW` messages from the content script.
 * Renders the live preview image and updates the mode badge / status text.
 * Provides an overlay canvas (`highlight-canvas`) positioned on top of the preview image for drawing highlights.
-* Zoom bar sits below the capture panel and scales **only** the capture panel; everything outside it stays fixed. The preview panel expands to fill remaining space and scrolls internally when zoomed, so the Zoom bar, Highlight options, and Actions panels remain pinned at the bottom of the viewport.
+* Zoom bar sits below the capture panel and scales **only** the capture panel; everything outside it stays fixed.
+* The single top toolbar frame holds everything inline on one line: capture camera + small shape icons (pen active, rect, oval, text, erase) + separator + trash + reset on the left; all five highlight color chips in the center; the 3-dots **Actions** toggle on the right.
+* Clicking the 3-dots **Actions** toggle opens a pane containing Copy, Download, Email, Share, More Features, and Keyboard shortcuts (info); no frame title.
+* The extension version number is read dynamically from `manifest.json` (rendered by `sidepanel.js`, not hardcoded in HTML).
 * On **Copy**, composites the captured image + highlight canvas at natural resolution and writes the blob to the clipboard.
 * On **Download**, produces the same composite and triggers a browser download.
-* Persists the default capture mode in `chrome.storage.local`.
+* Every toolbar icon, slider, color chip, and pane is individually hideable via `config.json` flags (`markupIcons`, `features`, `sliders`). Set any flag to `false` to hide it; remaining controls auto-align.
+* The default capture mode is still read from `config.json` at capture start (no UI dropdown for it anymore).
 
 ---
 
@@ -196,14 +231,15 @@ The side panel opens when the extension icon is clicked or when a capture starts
 ## Usage
 
 1. Click the extension icon to open the side panel.
-2. Click the **📷 Start Capture** button in the side panel header to begin capturing.
+2. Click the **📷 Start Capture** button at the far left of the top toolbar to begin capturing.
 3. The page dims with a crosshair overlay. Choose a mode from the toolbar:
    * **Rectangle** — drag a box around the area you want.
    * **Freeform** — draw a freehand outline around the area.
    * **Window** — click any element on the page to capture its bounding box.
 4. As you drag, the side panel shows a live preview. Release to finalize.
 5. In the side panel:
-   * Toggle **Highlight: On** and draw over the image with your chosen color/size.
+   * Draw over the image with your chosen shape/color/size from the top toolbar.
+   * Click the 3-dots **Actions** button (top right) to open Copy, Download, Email, Share, and Keyboard shortcuts.
    * Use the **Zoom** slider (or `+` / `−` buttons) to zoom in and out of the capture — this scales only the capture panel.
    * Drag or scroll within the preview to pan the image up/down and left/right; highlights and annotations stay locked to their positions.
    * Click **Copy Image to Clipboard** to copy the capture (or highlighted version).
