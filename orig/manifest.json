@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Lasso Screen Capture",
+  "version": "1.0",
+  "description": "Draw a lasso around any area of the screen and copy it to the clipboard.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Capture Lasso Area"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

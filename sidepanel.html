@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vNote Capture — Live Preview</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #141416;
+      color: #f4f4f5;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 100vh;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    h1 {
+      font-size: 15px;
+      margin: 0;
+      font-weight: 600;
+    }
+
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(0, 229, 255, 0.15);
+      color: #00e5ff;
+      border: 1px solid rgba(0, 229, 255, 0.35);
+    }
+
+    #status {
+      font-size: 12px;
+      color: #a1a1aa;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      font-size: 12px;
+    }
+
+    .setting-row label {
+      color: #d4d4d8;
+      font-weight: 500;
+    }
+
+    select {
+      background: #141416;
+      color: #f4f4f5;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* --- Preview area --- */
+    .preview-wrapper {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      border: 1px dashed #3f3f46;
+      border-radius: 10px;
+      background:
+        linear-gradient(45deg, #1f1f23 25%, transparent 25%),
+        linear-gradient(-45deg, #1f1f23 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1f1f23 75%),
+        linear-gradient(-45deg, transparent 75%, #1f1f23 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      min-height: 240px;
+    }
+
+    #preview-img {
+      max-width: 100%;
+      max-height: 70vh;
+      object-fit: contain;
+      display: none;
+      border-radius: 4px;
+      position: relative;
+      z-index: 1;
+    }
+
+    #highlight-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      border-radius: 4px;
+      display: none;
+    }
+
+    #placeholder {
+      font-size: 13px;
+      color: #71717a;
+      text-align: center;
+      line-height: 1.5;
+      z-index: 0;
+    }
+
+    /* --- Highlight controls --- */
+    .highlight-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .color-chip {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: 1px solid rgba(255,255,255,0.3);
+      cursor: pointer;
+    }
+
+    .color-chip.active {
+      box-shadow: 0 0 0 2px #fff;
+    }
+
+    .brush-slider {
+      width: 110px;
+      cursor: pointer;
+    }
+
+    .btn-clear-highlights {
+      padding: 6px 12px;
+      border: 1px solid #ef4444;
+      border-radius: 6px;
+      background: transparent;
+      color: #f87171;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-clear-highlights:hover {
+      background: rgba(239, 68, 68, 0.15);
+    }
+
+    /* --- Shape tool buttons --- */
+    .shape-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid #3f3f46;
+      background: #141416;
+      color: #d4d4d8;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .shape-btn:hover {
+      border-color: #6b7280;
+    }
+
+    .shape-btn.active {
+      background: #00e5ff;
+      color: #09090b;
+      border-color: #00e5ff;
+    }
+
+    .shape-btn.erase-btn {
+      color: #f87171;
+      border-color: #f87171;
+    }
+
+    .shape-btn.erase-btn.active {
+      background: #f87171;
+      color: #09090b;
+      border-color: #f87171;
+    }
+
+    /* --- Buttons --- */
+    button.primary {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      background: #00e5ff;
+      color: #09090b;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    button.primary:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    button.primary:hover:not(:disabled) {
+      filter: brightness(1.1);
+    }
+
+    button.secondary {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid #3f3f46;
+      background: transparent;
+      color: #d4d4d8;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    button.secondary:hover {
+      border-color: #6b7280;
+    }
+
+    /* --- Info / shortcuts button --- */
+    .info-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 1px solid #3f3f46;
+      background: #141416;
+      color: #d4d4d8;
+      font-size: 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      margin-left: 8px;
+    }
+
+    .info-btn:hover {
+      border-color: #00e5ff;
+      color: #00e5ff;
+    }
+
+    /* --- Shortcut modal --- */
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      background: rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(4px);
+      align-items: center;
+      justify-content: center;
+    }
+
+    .modal-content {
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      border-radius: 10px;
+      padding: 20px 24px;
+      min-width: 320px;
+      max-width: 90vw;
+      max-height: 80vh;
+      overflow-y: auto;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      background: transparent;
+      border: none;
+      color: #a1a1aa;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0 6px;
+    }
+
+    .modal-close:hover {
+      color: #f4f4f5;
+    }
+
+    .modal h2 {
+      margin: 0 0 16px 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: #f4f4f5;
+    }
+
+    .shortcut-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .shortcut-table th {
+      text-align: left;
+      color: #a1a1aa;
+      padding: 6px 8px;
+      border-bottom: 1px solid #2c2c32;
+    }
+
+    .shortcut-table td {
+      padding: 8px;
+      border-bottom: 1px solid #2c2c32;
+      color: #f4f4f5;
+    }
+
+    .shortcut-table kbd {
+      background: #2c2c32;
+      border: 1px solid #3f3f46;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-family: monospace;
+      font-size: 11px;
+      color: #00e5ff;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>vNote Capture</h1>
+    <div class="meta">
+      <span id="mode-badge" class="badge">Rectangle</span>
+      <span id="status">Waiting...</span>
+      <button type="button" id="info-btn" class="info-btn" title="Keyboard shortcuts">ℹ️</button>
+    </div>
+  </div>
+
+  <div id="shortcut-modal" class="modal">
+    <div class="modal-content">
+      <button type="button" class="modal-close" id="modal-close">&times;</button>
+      <h2>Keyboard Shortcuts</h2>
+      <table class="shortcut-table">
+        <thead>
+          <tr><th>Key</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>Esc</kbd></td><td>Cancel capture and close overlay</td></tr>
+          <tr><td><kbd>R</kbd></td><td>Switch to Rectangle mode</td></tr>
+          <tr><td><kbd>F</kbd></td><td>Switch to Freeform mode</td></tr>
+          <tr><td><kbd>W</kbd></td><td>Switch to Window mode</td></tr>
+          <tr><td><kbd>Shift</kbd></td><td>Constrain proportions (during drag)</td></tr>
+          <tr><td><kbd>Alt</kbd></td><td>Center from click point (during drag)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="setting-row">
+    <label for="default-mode-select">Default capture mode</label>
+    <select id="default-mode-select">
+      <option value="rectangle">Rectangle</option>
+      <option value="freeform">Freeform</option>
+      <option value="window">Window</option>
+    </select>
+  </div>
+
+  <div class="preview-wrapper">
+    <img id="preview-img" alt="Captured image" />
+    <canvas id="highlight-canvas"></canvas>
+    <span id="placeholder">Default mode is <strong>Rectangle</strong>. Click the extension icon and drag on the page to capture in high resolution.</span>
+  </div>
+
+  <div class="highlight-controls">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span style="font-size:11px;color:#a1a1aa;">Shape</span>
+      <button type="button" class="shape-btn active" id="shape-pen" data-shape="pen" aria-pressed="true">Pen</button>
+      <button type="button" class="shape-btn" id="shape-rect" data-shape="rect">Rectangle</button>
+      <button type="button" class="shape-btn" id="shape-circle" data-shape="circle">Circle</button>
+      <button type="button" class="shape-btn" id="shape-oval" data-shape="oval">Oval</button>
+      <button type="button" class="shape-btn" id="shape-text" data-shape="text">Text</button>
+      <button type="button" class="shape-btn erase-btn" id="shape-erase" data-shape="erase">Erase</button>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span style="font-size:11px;color:#a1a1aa;">Color</span>
+      <div class="color-chip active" id="color-yellow" style="background:#fde047;" title="Yellow" aria-label="Yellow highlight"></div>
+      <div class="color-chip" id="color-red" style="background:#f87171;" title="Red" aria-label="Red highlight"></div>
+      <div class="color-chip" id="color-green" style="background:#4ade80;" title="Green" aria-label="Green highlight"></div>
+      <div class="color-chip" id="color-blue" style="background:#60a5fa;" title="Blue" aria-label="Blue highlight"></div>
+      <div class="color-chip" id="color-black" style="background:#000000;" title="Black" aria-label="Black highlight"></div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span style="font-size:11px;color:#a1a1aa;">Size</span>
+      <input type="range" id="brush-size" min="2" max="40" value="6" class="brush-slider" />
+    </div>
+
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span style="font-size:11px;color:#a1a1aa;">Opacity</span>
+      <input type="range" id="highlight-opacity" min="0" max="100" value="60" class="brush-slider" />
+      <span id="opacity-value" style="font-size:11px;color:#a1a1aa;min-width:24px;">60%</span>
+    </div>
+
+    <button type="button" class="btn-clear-highlights" id="clear-highlights">Clear Highlights</button>
+  </div>
+
+  <div style="display:flex;gap:10px;">
+    <button type="button" class="primary" id="copy-btn" disabled>Copy Image to Clipboard</button>
+    <button type="button" class="secondary" id="download-btn" disabled>Download PNG</button>
+    <button type="button" class="secondary" id="email-btn" disabled>Email Capture</button>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
