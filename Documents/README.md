@@ -12,36 +12,89 @@ A Chrome Extension (Manifest V3) that lets you draw a lasso over any webpage and
 | **Freeform mode** | Drag to draw a freehand lasso selection. The cropped image is clipped to the polygon shape. |
 | **Window mode** | Click to capture the element under the cursor (auto-detects bounding box). |
 | **Live side-panel preview** | See the capture update in real time as you drag. |
-| **Highlight tool** | Draw semi-transparent highlights (yellow, red, green, blue) directly on the captured image in the side panel. |
+| **Highlight tool** | Draw semi-transparent highlights (yellow, red, green, blue, black) directly on the captured image in the side panel. |
+| **Handwriting font** | Annotations use a handwriting-style font, configurable via `config.json` (`annotationFont`). |
 | **Copy to clipboard** | Copy the plain capture or the highlighted version. |
 | **Download PNG** | Save the capture (with highlights) as a PNG file. |
 | **Persistent default mode** | Your chosen default capture mode is saved across sessions. |
 | **Keyboard shortcuts** | `Esc` cancel, `R` rectangle, `F` freeform, `W` window. |
+| **Zoom & pan** | Zoom slider / +/- buttons scale only the capture panel; drag or scroll to pan within it. |
+| **Pro Version placeholder** | "More Features" button in the Actions panel (disabled, "Pro Version" tooltip). |
+
+---
+
+## Configuration (`config.json`)
+
+All settings live in **`config.json`** at the project root — capture default mode, highlight default opacity/brush size/colors/annotation font, and viewer zoom limits. `sidepanel.js` loads `config.json` and merges any per-user overrides stored in `chrome.storage.local` (key `vnoteSettings`). Changes to `config.json` (or storage) take effect the **next time the side panel opens or a capture starts** — you do **not** need to reload the extension.
+
+Highlight defaults ship at **85% opacity** with more saturated colors (yellow `#ffd60a`, red `#8b0000`, green `#22c55e`, blue `#2563eb`, black `#0a0a0a`). The annotation font defaults to a handwriting-style stack: `'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive`.
+
+Example `config.json`:
+
+```json
+{
+  "$schema": "config.schema.json",
+  "capture": {
+    "defaultMode": "rectangle",
+    "modes": ["rectangle", "freeform", "window"]
+  },
+  "highlight": {
+    "defaultOpacity": 85,
+    "brushSize": 6,
+    "brushSizeMin": 2,
+    "brushSizeMax": 40,
+    "annotationFont": "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
+    "colors": {
+      "yellow": "#ffd60a",
+      "red": "#8b0000",
+      "green": "#22c55e",
+      "blue": "#2563eb",
+      "black": "#0a0a0a"
+    }
+  },
+  "viewer": {
+    "zoomMin": 25,
+    "zoomMax": 500,
+    "zoomStep": 25,
+    "defaultZoom": 100
+  }
+}
+```
 
 ---
 
 ## Architecture
 
-The extension follows a standard Manifest V3 architecture with three communicating parts:
+The extension follows a standard Manifest V3 architecture with four communicating parts:
 
 ```
 CRExtension1/
-├── manifest.json        # Extension manifest (permissions, entry points)
-├── background.js        # Service worker: handles icon click, tab capture, script injection
+├── config.json          # Single project config file (defaults + annotation font)
+├── manifest.json        # Extension manifest (permissions, entry points, icons)
+├── background.js        # Service worker: tab capture, script injection
 ├── content.js           # Injected page script: full-screen lasso overlay, capture, clipboard
 ├── sidepanel.html       # Side panel UI: preview, highlight controls, copy/download
 ├── sidepanel.js         # Side panel logic: preview rendering, highlight canvas, copy/download
-└── README.md            # This file
+├── Documents/README.md  # This file
+└── Documents/privacy.md # Privacy policy
 ```
+
+### Capture flow (user-triggered)
+
+Clicking the extension icon **only opens the side panel** — it does not auto-capture, so the page is not resized or condensed until you want it to. Capture is started from the side panel:
+
+1. Click the **📷 Start Capture** button in the side panel header.
+2. The extension captures the visible tab as a high-resolution PNG via `chrome.tabs.captureVisibleTab`.
+3. `content.js` is injected into the page via `chrome.scripting.executeScript`.
+4. A `START_LASSO` message carrying the screenshot data URL is sent to the content script, which draws the full-screen overlay.
 
 ### 1. Background service worker (`background.js`)
 
-Listens for clicks on the extension icon (`chrome.action.onClicked`). On click it:
-
+Listens for `START_CAPTURE` messages from the side panel. On capture it:
 1. Opens the side panel (synchronously with the gesture).
-2. Captures the visible tab as a high-resolution PNG via `chrome.tabs.captureVisibleTab`.
-3. Injects `content.js` into the page via `chrome.scripting.executeScript`.
-4. Sends a `START_LASSO` message carrying the screenshot data URL to the content script.
+2. Captures the visible tab as a high-resolution PNG.
+3. Injects `content.js` into the page.
+4. Sends `START_LASSO` with the screenshot data URL to the content script.
 
 ### 2. Content script (`content.js`)
 
@@ -57,11 +110,13 @@ While dragging, the selection is cropped from the screenshot, encoded as PNG, an
 
 ### 3. Side panel (`sidepanel.html` + `sidepanel.js`)
 
-The side panel opens automatically when the extension icon is clicked. It:
+The side panel opens when the extension icon is clicked or when a capture starts. It:
 
+* Provides the **📷 Start Capture** button to begin a capture.
 * Listens for `LASSO_MODE_CHANGED` and `LASSO_PREVIEW` messages from the content script.
 * Renders the live preview image and updates the mode badge / status text.
 * Provides an overlay canvas (`highlight-canvas`) positioned on top of the preview image for drawing highlights.
+* Zoom bar sits below the capture panel and scales **only** the capture panel; everything outside it stays fixed. The preview panel expands to fill remaining space and scrolls internally when zoomed, so the Zoom bar, Highlight options, and Actions panels remain pinned at the bottom of the viewport.
 * On **Copy**, composites the captured image + highlight canvas at natural resolution and writes the blob to the clipboard.
 * On **Download**, produces the same composite and triggers a browser download.
 * Persists the default capture mode in `chrome.storage.local`.
@@ -81,15 +136,17 @@ The side panel opens automatically when the extension icon is clicked. It:
 
 ## Usage
 
-1. Click the extension icon (or use your keyboard shortcut if you've assigned one).
-2. The side panel opens and the page dims with a crosshair overlay.
-3. Choose a mode from the toolbar:
+1. Click the extension icon to open the side panel.
+2. Click the **📷 Start Capture** button in the side panel header to begin capturing.
+3. The page dims with a crosshair overlay. Choose a mode from the toolbar:
    * **Rectangle** — drag a box around the area you want.
    * **Freeform** — draw a freehand outline around the area.
    * **Window** — click any element on the page to capture its bounding box.
 4. As you drag, the side panel shows a live preview. Release to finalize.
 5. In the side panel:
    * Toggle **Highlight: On** and draw over the image with your chosen color/size.
+   * Use the **Zoom** slider (or `+` / `−` buttons) to zoom in and out of the capture — this scales only the capture panel.
+   * Drag or scroll within the preview to pan the image up/down and left/right; highlights and annotations stay locked to their positions.
    * Click **Copy Image to Clipboard** to copy the capture (or highlighted version).
    * Click **Download PNG** to save it as a file.
 6. Press `Esc` at any time to cancel the capture.
@@ -109,17 +166,17 @@ The side panel opens automatically when the extension icon is clicked. It:
 
 The highlight is **always on** (there is no on/off toggle). Draw directly on the captured image in the side panel:
 
-1. Pick a color: Yellow, Red, Green, or Blue.
+1. Pick a color: Yellow, Red, Green, Blue, or Black.
 2. Pick a shape: **Pen** (freehand), **Rectangle**, **Circle**, **Oval**, **Text**, or **Erase**.
 3. Adjust the brush size slider (for Pen, Text size, and Erase hit area).
 4. Adjust the opacity slider so you can still see image details underneath.
 5. Draw on the image with your mouse. Shapes are drawn as you drag and commit on release.
-   For Text, click where you want the note and type it in the dialog that appears.
+   For Text, click where you want the note and type it in the dialog that appears. Text uses a handwriting-style font (configurable via `config.json`).
    For Erase, click on any highlight or text annotation to remove it.
 6. Click **Clear Highlights** to erase all drawings.
 7. Copy or Download — the highlights are baked into the output image at full resolution.
 
-Highlights stay aligned to the image when you resize the side panel, and the annotated output stays sharp because highlights are drawn at the image's natural resolution.
+Highlights stay aligned to the image when you zoom, pan, resize the side panel, or copy/download — they are drawn at the image's natural resolution so the annotated output stays sharp.
 
 ---
 
@@ -127,11 +184,18 @@ Highlights stay aligned to the image when you resize the side panel, and the ann
 
 | File | Purpose |
 |---|---|
-| `manifest.json` | Manifest V3 declaration: permissions (`activeTab`, `scripting`, `sidePanel`, `storage`), side panel path, background service worker. |
-| `background.js` | Service worker entry point. Captures tab, injects content script, opens side panel. |
+| `manifest.json` | Manifest V3 declaration: permissions (`activeTab`, `scripting`, `sidePanel`, `storage`), side panel path, background service worker, icons (16/48/128). |
+| `background.js` | Service worker entry point. Handles `START_CAPTURE`: captures tab, injects content script, opens side panel. |
 | `content.js` | Page-injected overlay. Handles all capture UI, geometry, cropping, clipboard, and preview streaming. |
-| `sidepanel.html` | Side panel markup: header, mode selector, preview area with highlight canvas, controls, copy/download buttons. |
-| `sidepanel.js` | Side panel runtime: message handling, highlight drawing, composite copy/download, persistent storage. |
+| `sidepanel.html` | Side panel markup: header, Start Capture button, mode selector, preview area with highlight canvas, controls, copy/download buttons, zoom slider below the capture panel, More Features button. |
+| `sidepanel.js` | Side panel runtime: config loading, message handling, highlight drawing, composite copy/download, persistent storage, zoom and pan. |
+| `config.json` | Single project config file: default capture mode, highlight opacity/brush/colors/annotation font, viewer zoom min/max/step. Loaded live — no restart needed. |
+| `icons/icon16.png`, `icons/icon48.png`, `icons/icon128.png` | Extension toolbar icons (from `snipp2.jpg`). |
+| `icons/snipp2.jpg` | Source image for extension icons. |
+| `icons/pen1.png` | Pen tool icon (black background, white picture). |
+| `icons/eraser.png` | Erase tool icon (black background, white picture). |
+| `Documents/README.md` | This file. |
+| `Documents/privacy.md` | Privacy policy. |
 
 ---
 
@@ -144,13 +208,15 @@ Highlights stay aligned to the image when you resize the side panel, and the ann
 | Copy to clipboard fails | Some sites block the Clipboard API. Use the side panel's **Copy** button; if it still fails, use **Download PNG** instead. |
 | Window mode captures the wrong element | Hover detection uses `elementFromPoint`; on complex pages (iframes, shadow DOM) it may pick an unexpected element. Try Rectangle mode instead. |
 | Changes to code don't take effect | After editing files, go to `chrome://extensions/`, find vNote, and click the **⟳ Refresh** icon. |
+| Start Capture button does nothing | Make sure you're on a regular webpage (not a Chrome internal page). Refresh the page and try again. |
+| Zoom shakes the image | The image source is now only updated when it actually changes. If shaking persists, refresh the side panel. |
+| Controls disappear off the bottom | The preview panel now fills remaining space and scrolls internally; Zoom, Highlight options, and Actions stay pinned at the bottom. |
 
 ---
 
 ## Future improvements
 
 * Add undo/redo for highlight strokes.
-* Add pen/eraser tools and opacity control.
 * Add custom keyboard shortcuts via `commands` in the manifest.
 * Add option to copy as data URL or file (not just PNG blob).
-* Add icons (16×16, 48×48, 128×128 PNG) under an `icons/` folder and reference them in `manifest.json`.
+* Unlock "More Features" for the Pro Version.

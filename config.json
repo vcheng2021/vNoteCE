@@ -1,0 +1,31 @@
+{
+  "$schema": "config.schema.json",
+  "comment": "vNote — single project config file. Edit these defaults here; they take effect the next time the side panel or a capture opens (no extension restart required). Per-user overrides are stored in chrome.storage.local and merge on top of these defaults.",
+
+  "capture": {
+    "defaultMode": "rectangle",
+    "modes": ["rectangle", "freeform", "window"]
+  },
+
+  "highlight": {
+    "defaultOpacity": 90,
+    "brushSize": 12,
+    "brushSizeMin": 2,
+    "brushSizeMax": 40,
+    "annotationFont": "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
+    "colors": {
+      "yellow": "#ffd60a",
+      "red": "#8b0000",
+      "green": "#22c55e",
+      "blue": "#2563eb",
+      "black": "#0a0a0a"
+    }
+  },
+
+  "viewer": {
+    "zoomMin": 25,
+    "zoomMax": 500,
+    "zoomStep": 25,
+    "defaultZoom": 100
+  }
+}

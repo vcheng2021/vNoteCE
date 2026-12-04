@@ -2,14 +2,79 @@
  * sidepanel.js — Side panel logic for vNote Screen Capture.
  *
  * Responsibilities:
- *  - Loads / persists the default capture mode in chrome.storage.local.
+ *  - Loads project defaults from config.json and merges per-user overrides
+ *    stored in chrome.storage.local (key "vnoteSettings"). Edits to config.json
+ *    take effect the next time the side panel opens — no extension restart.
  *  - Receives LASSO_MODE_CHANGED and LASSO_PREVIEW messages from content.js.
- *  - Displays the live preview and final captured image.
- *  - Provides an always-on highlight canvas drawn at the image's natural
- *    resolution so highlights align exactly on copy/download.
- *  - Supports pen, rectangle, circle, and oval highlight shapes.
+ *  - Displays the live preview and final captured image in a scrollable, zoombale
+ *    viewer. Highlights are drawn at the image's natural resolution so they stay
+ *    aligned exactly during pan and zoom and bake into copy/download at full res.
+ *  - Supports pen, rectangle, circle, oval, text, and erase highlight shapes.
  */
 
+// --- Config loading (single project config file) ---
+const CONFIG_KEY = "vnoteSettings"; // chrome.storage.local key for per-user overrides
+
+let config = {
+  capture: { defaultMode: "rectangle", modes: ["rectangle", "freeform", "window"] },
+  highlight: {
+    defaultOpacity: 85,
+    brushSize: 6,
+    brushSizeMin: 2,
+    brushSizeMax: 40,
+    annotationFont: "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
+    colors: { yellow: "#ffd60a", red: "#ff4d4d", green: "#22c55e", blue: "#2563eb", black: "#0a0a0a" },
+  },
+  viewer: { zoomMin: 25, zoomMax: 500, zoomStep: 25, defaultZoom: 100 },
+};
+
+async function loadConfig() {
+  try {
+    const res = await fetch(chrome.runtime.getURL("config.json"), { cache: "no-store" });
+    if (res.ok) {
+      const loaded = await res.json();
+      // Deep-merge loaded defaults over our fallback shape.
+      config = deepMerge(config, loaded);
+    }
+  } catch (err) {
+    console.warn("[vNote] Could not load config.json, using built-in defaults:", err);
+  }
+
+  // Apply per-user overrides from storage (these take precedence over config defaults).
+  const stored = await chrome.storage.local.get(CONFIG_KEY);
+  if (stored[CONFIG_KEY] && typeof stored[CONFIG_KEY] === "object") {
+    config = deepMerge(config, stored[CONFIG_KEY]);
+  }
+
+  return config;
+}
+
+function deepMerge(target, source) {
+  const out = { ...target };
+  for (const key of Object.keys(source)) {
+    if (
+      source[key] &&
+      typeof source[key] === "object" &&
+      !Array.isArray(source[key]) &&
+      target[key] &&
+      typeof target[key] === "object" &&
+      !Array.isArray(target[key])
+    ) {
+      out[key] = deepMerge(target[key], source[key]);
+    } else {
+      out[key] = source[key];
+    }
+  }
+  return out;
+}
+
+function saveSettings(partial) {
+  chrome.storage.local.set({ [CONFIG_KEY]: deepMerge(config, partial) });
+  config = deepMerge(config, partial);
+  applySettingsFromConfig();
+}
+
+// --- DOM elements ---
 const previewImg = document.getElementById("preview-img");
 const highlightCanvas = document.getElementById("highlight-canvas");
 const placeholder = document.getElementById("placeholder");
@@ -22,30 +87,32 @@ const defaultModeSelect = document.getElementById("default-mode-select");
 const clearHighlightsBtn = document.getElementById("clear-highlights");
 const brushSizeInput = document.getElementById("brush-size");
 
+const zoomSlider = document.getElementById("zoom-slider");
+const zoomValue = document.getElementById("zoom-value");
+const zoomInBtn = document.getElementById("zoom-in");
+const zoomOutBtn = document.getElementById("zoom-out");
+const previewWrapper = document.querySelector(".preview-wrapper");
+const previewStage = document.querySelector(".preview-frame");
+const startCaptureBtn = document.getElementById("start-capture");
+
 const MODE_LABELS = {
   freeform: "Freeform",
   rectangle: "Rectangle",
   window: "Window",
 };
 
-const HIGHLIGHT_COLORS = {
-  yellow: "#fde047",
-  red: "#f87171",
-  green: "#4ade80",
-  blue: "#60a5fa",
-  black: "#000000",
-};
-
-const HIGHLIGHT_SHAPES = ["pen", "rect", "circle", "oval", "text", "erase"];
+let HIGHLIGHT_COLORS = { ...config.highlight.colors };
+let ANNOTATION_FONT = config.highlight.annotationFont;
+let HIGHLIGHT_SHAPES = ["pen", "rect", "circle", "oval", "text", "erase"];
 
 let latestDataUrl = null;
 let latestBlob = null;
 let highlightCtx = null;
 let highlightColor = HIGHLIGHT_COLORS.yellow;
 let textColor = HIGHLIGHT_COLORS.black; // text annotations default to black
-let highlightBrushSize = 6;
+let highlightBrushSize = config.highlight.brushSize;
 let highlightShape = "pen"; // pen | rect | circle | oval | text
-let highlightOpacity = 60; // percent (0-100)
+let highlightOpacity = config.highlight.defaultOpacity; // percent (0-100)
 
 // The highlight layer lives at the image's natural resolution so copy/download
 // composite 1:1 with no rescaling drift.
@@ -53,6 +120,13 @@ let imageNaturalWidth = 0;
 let imageNaturalHeight = 0;
 let renderScaleX = 1; // natural px per rendered CSS px (X)
 let renderScaleY = 1; // natural px per rendered CSS px (Y)
+
+let currentZoom = config.viewer.defaultZoom; // percent
+
+// --- Pan state (drag-to-pan) ---
+let isPanning = false;
+let panStart = { x: 0, y: 0 };
+let panScrollStart = { left: 0, top: 0 };
 
 let isHighlighting = false;
 let shapeStart = null; // natural coords where the current shape began
@@ -66,25 +140,42 @@ let textPosition = null; // natural coords where text will be placed
 
 // --- Default capture mode (persisted) ---
 chrome.storage.local.get({ defaultCaptureMode: "rectangle" }, (res) => {
-  const savedMode = MODE_LABELS[res.defaultCaptureMode] ? res.defaultCaptureMode : "rectangle";
+  const savedMode = config.capture.modes.includes(res.defaultCaptureMode)
+    ? res.defaultCaptureMode
+    : config.capture.defaultMode;
   defaultModeSelect.value = savedMode;
-  modeBadge.textContent = MODE_LABELS[savedMode];
+  modeBadge.textContent = MODE_LABELS[savedMode] || savedMode;
 });
 
 defaultModeSelect.addEventListener("change", () => {
   const chosen = defaultModeSelect.value;
   chrome.storage.local.set({ defaultCaptureMode: chosen }, () => {
-    statusEl.textContent = `Default set to ${MODE_LABELS[chosen]}`;
+    statusEl.textContent = `Default set to ${MODE_LABELS[chosen] || chosen}`;
   });
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.defaultCaptureMode?.newValue) {
+  if (area !== "local") return;
+  if (changes.defaultCaptureMode?.newValue) {
     const updated = changes.defaultCaptureMode.newValue;
-    if (MODE_LABELS[updated]) {
+    if (config.capture.modes.includes(updated)) {
       defaultModeSelect.value = updated;
-      modeBadge.textContent = MODE_LABELS[updated];
+      modeBadge.textContent = MODE_LABELS[updated] || updated;
     }
+  }
+  if (changes[CONFIG_KEY]?.newValue) {
+    // User settings changed elsewhere; apply live without restart.
+    config = deepMerge(config, changes[CONFIG_KEY].newValue);
+    HIGHLIGHT_COLORS = { ...config.highlight.colors };
+    ANNOTATION_FONT = config.highlight.annotationFont;
+    highlightColor = HIGHLIGHT_COLORS.yellow;
+    highlightOpacity = config.highlight.defaultOpacity;
+    highlightBrushSize = config.highlight.brushSize;
+    currentZoom = config.viewer.defaultZoom;
+    applySettingsToUI();
+    syncColorChips();
+    redrawAllHighlights();
+    applyZoom();
   }
 });
 
@@ -100,13 +191,20 @@ chrome.runtime.onMessage.addListener((msg) => {
       modeBadge.textContent = MODE_LABELS[msg.mode] || msg.mode;
     }
     latestDataUrl = msg.dataUrl;
-    previewImg.src = msg.dataUrl;
+
+    // Only change the image source when the data URL actually changes.
+    // Reassigning src on every live-preview frame forces the image to
+    // reload and re-layout, which is the source of the shake.
+    if (previewImg.src !== msg.dataUrl) {
+      previewImg.src = msg.dataUrl;
+    }
     previewImg.style.display = "block";
     placeholder.style.display = "none";
-    highlightCanvas.style.display = "block"; // highlight is always on
+    highlightCanvas.style.display = "block";
 
     copyBtn.disabled = false;
     downloadBtn.disabled = false;
+    emailBtn.disabled = false;
     statusEl.textContent = msg.isFinal ? "Captured & copied" : "Previewing live...";
 
     // Reset highlights when a new capture arrives
@@ -120,12 +218,12 @@ chrome.runtime.onMessage.addListener((msg) => {
     imageNaturalWidth = previewImg.naturalWidth || 0;
     imageNaturalHeight = previewImg.naturalHeight || 0;
     if (previewImg.complete && imageNaturalWidth > 0) {
-      resizeHighlightCanvas();
+      resetZoomAndResize();
     }
     previewImg.onload = () => {
       imageNaturalWidth = previewImg.naturalWidth;
       imageNaturalHeight = previewImg.naturalHeight;
-      resizeHighlightCanvas();
+      resetZoomAndResize();
     };
 
     previewImg.onerror = () => {
@@ -134,40 +232,123 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
+// --- Zoom / pan ---
+function resetZoomAndResize() {
+  currentZoom = config.viewer.defaultZoom;
+  zoomSlider.value = currentZoom;
+  zoomValue.textContent = `${currentZoom}%`;
+  applyZoom();
+}
+
+// Apply a zoom level using a rounded, deterministic rendered size so the image
+// does not jitter between steps and the highlight canvas stays perfectly
+// aligned with the image at every zoom level.
+function applyZoom() {
+  if (!previewImg.complete || !previewImg.naturalWidth) return;
+  const scale = currentZoom / 100;
+  // Round once and reuse the same integer for both the image and the canvas so
+  // there is no subpixel rounding drift between them (the source of shake).
+  const renderedW = Math.max(1, Math.round(previewImg.naturalWidth * scale));
+  const renderedH = Math.max(1, Math.round(previewImg.naturalHeight * scale));
+  previewImg.style.width = `${renderedW}px`;
+  previewImg.style.height = `${renderedH}px`;
+  resizeHighlightCanvas(renderedW, renderedH);
+}
+
+function zoomTo(percent) {
+  const min = Math.max(1, config.viewer.zoomMin || 1);
+  const max = Math.max(min, config.viewer.zoomMax || 500);
+  currentZoom = Math.min(max, Math.max(min, Math.round(percent)));
+  zoomSlider.value = currentZoom;
+  zoomValue.textContent = `${currentZoom}%`;
+  applyZoom();
+}
+
+zoomSlider.addEventListener("input", () => {
+  zoomTo(parseInt(zoomSlider.value, 10) || config.viewer.defaultZoom);
+});
+
+zoomInBtn.addEventListener("click", () => {
+  const step = config.viewer.zoomStep || 25;
+  zoomTo(currentZoom + step);
+});
+
+zoomOutBtn.addEventListener("click", () => {
+  const step = config.viewer.zoomStep || 25;
+  zoomTo(currentZoom - step);
+});
+
 // --- Highlight canvas ---
 
+// Padding (in natural pixels) around the image so highlights/annotations can
+// extend past the captured image bounds.
+const CANVAS_PAD = 40;
+
+function getCanvasPadCss() {
+  const scale = currentZoom / 100;
+  return Math.max(1, Math.round(CANVAS_PAD * scale));
+}
+
 // Convert a CSS/rendered pointer position into natural-resolution canvas coords.
+// We measure against the rendered image (not the canvas) so the math stays
+// perfectly aligned with the image under any zoom level or scroll offset.
 function getPointerPos(e) {
-  const rect = highlightCanvas.getBoundingClientRect();
-  const cx = e.clientX - rect.left;
-  const cy = e.clientY - rect.top;
+  const rect = previewImg.getBoundingClientRect();
+  const padCss = getCanvasPadCss();
+  const cx = e.clientX - rect.left + padCss;
+  const cy = e.clientY - rect.top + padCss;
   return {
     x: cx * renderScaleX,
     y: cy * renderScaleY,
   };
 }
 
-function resizeHighlightCanvas() {
+function resizeHighlightCanvas(renderedW, renderedH) {
   if (!previewImg.complete || !previewImg.naturalWidth) return;
 
-  // Natural resolution for the highlight layer (1:1 with the image).
-  highlightCanvas.width = previewImg.naturalWidth;
-  highlightCanvas.height = previewImg.naturalHeight;
+  // Natural resolution for the highlight layer (1:1 with the image + padding
+  // on all sides so annotations can extend past the image bounds).
+  highlightCanvas.width = previewImg.naturalWidth + CANVAS_PAD * 2;
+  highlightCanvas.height = previewImg.naturalHeight + CANVAS_PAD * 2;
 
-  // CSS size/position to sit exactly over the rendered (possibly letterboxed) image.
-  const rect = previewImg.getBoundingClientRect();
-  const wrapperRect = previewImg.parentElement.getBoundingClientRect();
-  const renderedW = Math.max(1, rect.width);
-  const renderedH = Math.max(1, rect.height);
+  // CSS size/position to sit exactly over the rendered (possibly zoomed) image
+  // with padding on all sides.
+  const padCss = getCanvasPadCss();
+  if (renderedW && renderedH) {
+    // Called from applyZoom: use the exact rounded size we just set on the image.
+    renderedW = Math.max(1, Math.round(renderedW));
+    renderedH = Math.max(1, Math.round(renderedH));
+  } else {
+    // Called from ResizeObserver / other layout paths: measure the image's
+    // actual rendered CSS box so renderScale stays in sync with what's shown.
+    renderedW = Math.max(1, Math.round(previewImg.offsetWidth || previewImg.clientWidth || previewImg.naturalWidth));
+    renderedH = Math.max(1, Math.round(previewImg.offsetHeight || previewImg.clientHeight || previewImg.naturalHeight));
+  }
 
   renderScaleX = previewImg.naturalWidth / renderedW;
   renderScaleY = previewImg.naturalHeight / renderedH;
 
+  const canvasW = renderedW + padCss * 2;
+  const canvasH = renderedH + padCss * 2;
+
+  // Size the frame to the canvas so the wrapper can scroll to annotations
+  // outside the image bounds. Position image at (padCss, padCss) and canvas
+  // at (0, 0) so they align.
+  previewStage.style.position = "relative";
+  previewStage.style.width = `${canvasW}px`;
+  previewStage.style.height = `${canvasH}px`;
+
+  previewImg.style.position = "absolute";
+  previewImg.style.left = `${padCss}px`;
+  previewImg.style.top = `${padCss}px`;
+  previewImg.style.width = `${renderedW}px`;
+  previewImg.style.height = `${renderedH}px`;
+
   highlightCanvas.style.position = "absolute";
-  highlightCanvas.style.left = `${rect.left - wrapperRect.left}px`;
-  highlightCanvas.style.top = `${rect.top - wrapperRect.top}px`;
-  highlightCanvas.style.width = `${renderedW}px`;
-  highlightCanvas.style.height = `${renderedH}px`;
+  highlightCanvas.style.left = "0";
+  highlightCanvas.style.top = "0";
+  highlightCanvas.style.width = `${canvasW}px`;
+  highlightCanvas.style.height = `${canvasH}px`;
   highlightCanvas.style.display = "block";
 
   // Redraw committed highlights at the new size.
@@ -215,7 +396,7 @@ function computeAnnotationBounds() {
   const measureText = (text, fontSize) => {
     if (!highlightCtx) return fontSize * 0.6 * text.length;
     highlightCtx.save();
-    highlightCtx.font = `${fontSize}px system-ui, -apple-system, sans-serif`;
+    highlightCtx.font = `${fontSize}px ${ANNOTATION_FONT}`;
     const w = highlightCtx.measureText(text).width;
     highlightCtx.restore();
     return w;
@@ -224,12 +405,17 @@ function computeAnnotationBounds() {
   for (const h of highlights) {
     let entries = [];
     if (h.type === "pen") {
-      entries = h.points.map(p => ({ x: p.x, y: p.y }));
+      entries = h.points.map((p) => ({ x: p.x, y: p.y }));
     } else if (h.type === "text") {
-      const tw = measureText(h.text, h.fontSize);
+      const lines = h.text.split("\n");
+      const lineHeight = h.fontSize * 1.25;
+      let tw = 0;
+      for (const line of lines) {
+        tw = Math.max(tw, measureText(line, h.fontSize));
+      }
       entries = [
         { x: h.x, y: h.y },
-        { x: h.x + tw, y: h.y + h.fontSize },
+        { x: h.x + tw, y: h.y + lines.length * lineHeight },
       ];
     } else {
       entries = [
@@ -274,13 +460,17 @@ function drawHighlightEntryOn(ctx, h, offsetX, offsetY) {
     }
     ctx.stroke();
   } else if (h.type === "text") {
-    // Measure text for background padding
     const ctxLocal = ctx || highlightCtx;
-    const font = `${h.fontSize}px system-ui, -apple-system, sans-serif`;
+    const font = `${h.fontSize}px ${ANNOTATION_FONT}`;
     ctxLocal.save();
     ctxLocal.font = font;
-    const tw = ctxLocal.measureText(h.text).width;
-    const th = h.fontSize;
+    const lineHeight = h.fontSize * 1.25;
+    const lines = h.text.split("\n");
+    let tw = 0;
+    for (const line of lines) {
+      tw = Math.max(tw, ctxLocal.measureText(line).width);
+    }
+    const th = lines.length * lineHeight;
     ctxLocal.restore();
 
     const padX = 8;
@@ -289,32 +479,24 @@ function drawHighlightEntryOn(ctx, h, offsetX, offsetY) {
     const bgY = h.y + oy - padY;
     const bgW = tw + padX * 2;
     const bgH = th + padY * 2;
-    const radius = 6;
 
-    // Post-it note background (light yellow)
+    // Post-it note background (deep canary yellow, sharp sticky-note edges)
     ctxLocal.save();
-    ctxLocal.fillStyle = "#fff9c4";
-    ctxLocal.globalAlpha = (h.opacity / 100) * 0.9;
-    ctxLocal.beginPath();
-    ctxLocal.moveTo(bgX + radius, bgY);
-    ctxLocal.lineTo(bgX + bgW - radius, bgY);
-    ctxLocal.quadraticCurveTo(bgX + bgW, bgY, bgX + bgW, bgY + radius);
-    ctxLocal.lineTo(bgX + bgW, bgY + bgH - radius);
-    ctxLocal.quadraticCurveTo(bgX + bgW, bgY + bgH, bgX + bgW - radius, bgY + bgH);
-    ctxLocal.lineTo(bgX + radius, bgY + bgH);
-    ctxLocal.quadraticCurveTo(bgX, bgY + bgH, bgX, bgY + bgH - radius);
-    ctxLocal.lineTo(bgX, bgY + radius);
-    ctxLocal.quadraticCurveTo(bgX, bgY, bgX + radius, bgY);
-    ctxLocal.fill();
+    ctxLocal.fillStyle = "#ffd700"; // deep canary yellow
+    ctxLocal.globalAlpha = (h.opacity / 100) * 0.95;
+    ctxLocal.fillRect(bgX, bgY, bgW, bgH);
     ctxLocal.restore();
 
-    // Text on top
-    ctxLocal.fillStyle = h.color;
+    // Text on top — sharp black contrast for readability
+    ctxLocal.fillStyle = "#000000";
     ctxLocal.font = font;
     ctxLocal.textBaseline = "top";
-    ctxLocal.fillText(h.text, h.x + ox, h.y + oy);
+    for (let li = 0; li < lines.length; li++) {
+      ctxLocal.fillText(lines[li], h.x + ox, h.y + oy + li * lineHeight);
+    }
   } else {
-    ctx.fillStyle = h.color;
+    ctx.lineWidth = h.size;
+    ctx.strokeStyle = h.color;
     const x = Math.min(h.x1, h.x2);
     const y = Math.min(h.y1, h.y2);
     const w = Math.abs(h.x2 - h.x1);
@@ -322,16 +504,16 @@ function drawHighlightEntryOn(ctx, h, offsetX, offsetY) {
     const cx = x + w / 2;
     const cy = y + hgt / 2;
     if (h.type === "rect") {
-      ctx.fillRect(x + ox, y + oy, w, hgt);
+      ctx.strokeRect(x + ox, y + oy, w, hgt);
     } else if (h.type === "circle") {
       const r = Math.max(w, hgt) / 2;
       ctx.beginPath();
       ctx.arc(cx + ox, cy + oy, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.stroke();
     } else if (h.type === "oval") {
       ctx.beginPath();
       ctx.ellipse(cx + ox, cy + oy, w / 2, hgt / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.stroke();
     }
   }
   ctx.restore();
@@ -369,7 +551,6 @@ function pointInEntry(h, px, py) {
   if (!h) return false;
 
   if (h.type === "pen") {
-    // Check distance from any point on the stroke
     const radius = Math.max(h.size, 8); // generous hit area
     for (const p of h.points) {
       const dx = px - p.x;
@@ -380,11 +561,10 @@ function pointInEntry(h, px, py) {
   }
 
   if (h.type === "text") {
-    // Approximate text bounding box using measureText
     const ctx = highlightCtx;
     if (!ctx) return false;
     ctx.save();
-    ctx.font = `${h.fontSize}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `${h.fontSize}px ${ANNOTATION_FONT}`;
     const metrics = ctx.measureText(h.text);
     const textWidth = metrics.width || h.fontSize * 0.6 * h.text.length;
     const textHeight = h.fontSize;
@@ -419,7 +599,6 @@ function startHighlight(e) {
   shapeCurrent = pt;
 
   if (highlightShape === "erase") {
-    // Spot-remove: delete the topmost highlight/text entry under the cursor
     removeHighlightAt(pt.x, pt.y);
     isHighlighting = false;
     shapeStart = null;
@@ -428,24 +607,14 @@ function startHighlight(e) {
   }
 
   if (highlightShape === "text") {
-    // Prompt for text, then place it at the click location.
-    const text = prompt("Enter your note:");
-    if (text !== null && text.trim() !== "") {
-      highlights.push({
-        type: "text",
-        color: textColor, // text annotations default to black
-        size: highlightBrushSize,
-        opacity: highlightOpacity,
-        fontSize: Math.max(12, highlightBrushSize * 2),
-        x: pt.x,
-        y: pt.y,
-        text: text.trim(),
-      });
-      redrawAllHighlights();
-    }
-    isHighlighting = false;
-    shapeStart = null;
-    shapeCurrent = null;
+    // Open the multi-line text annotation dialog.
+    textPosition = pt;
+    const modal = document.getElementById("text-annotation-modal");
+    const input = document.getElementById("text-annotation-input");
+    input.value = "";
+    modal.style.display = "flex";
+    input.focus();
+    // Do not commit here — the OK/Cancel buttons handle it.
     return;
   }
 
@@ -464,7 +633,7 @@ function drawHighlight(e) {
     currentPenPoints.push(pt);
     redrawAllHighlights();
   } else {
-    redrawAllHighlights(); // redraw committed + preview shape at new position
+    redrawAllHighlights();
   }
 }
 
@@ -484,7 +653,6 @@ function endHighlight() {
       currentPenPoints = [];
     }
   } else if (highlightShape !== "text" && shapeStart && shapeCurrent) {
-    // Only commit if the shape has some size
     if (Math.abs(shapeCurrent.x - shapeStart.x) > 1 || Math.abs(shapeCurrent.y - shapeStart.y) > 1) {
       highlights.push({
         type: highlightShape,
@@ -503,6 +671,74 @@ function endHighlight() {
   redrawAllHighlights();
 }
 
+// --- Settings UI wiring ---
+function applySettingsFromConfig() {
+  HIGHLIGHT_COLORS = { ...config.highlight.colors };
+  highlightColor = HIGHLIGHT_COLORS.yellow;
+  textColor = HIGHLIGHT_COLORS.black;
+  highlightBrushSize = config.highlight.brushSize;
+  highlightOpacity = config.highlight.defaultOpacity;
+  currentZoom = config.viewer.defaultZoom;
+
+  if (brushSizeInput) brushSizeInput.min = config.highlight.brushSizeMin;
+  if (brushSizeInput) brushSizeInput.max = config.highlight.brushSizeMax;
+  if (brushSizeInput) brushSizeInput.value = highlightBrushSize;
+  if (zoomSlider) {
+    zoomSlider.min = config.viewer.zoomMin;
+    zoomSlider.max = config.viewer.zoomMax;
+    zoomSlider.value = currentZoom;
+  }
+  if (zoomValue) zoomValue.textContent = `${currentZoom}%`;
+  const opacityInput = document.getElementById("highlight-opacity");
+  const opacityValue = document.getElementById("opacity-value");
+  if (opacityInput) opacityInput.value = highlightOpacity;
+  if (opacityValue) opacityValue.textContent = `${highlightOpacity}%`;
+
+  syncColorChips();
+  applyZoom();
+  redrawAllHighlights();
+}
+
+function applySettingsToUI() {
+  applySettingsFromConfig();
+}
+
+function syncColorChips() {
+  document.querySelectorAll(".color-chip").forEach((c) => c.classList.remove("active"));
+  const chip = document.getElementById(`color-${Object.keys(HIGHLIGHT_COLORS)[0]}`);
+  if (chip) chip.classList.add("active");
+}
+
+// --- Text annotation dialog ---
+function commitTextAnnotation() {
+  const input = document.getElementById("text-annotation-input");
+  const text = input.value;
+  if (textPosition && text.trim() !== "") {
+    highlights.push({
+      type: "text",
+      color: textColor,
+      size: highlightBrushSize,
+      opacity: highlightOpacity,
+      fontSize: Math.max(12, highlightBrushSize * 2),
+      x: textPosition.x,
+      y: textPosition.y,
+      text: text.trim(),
+    });
+    redrawAllHighlights();
+  }
+  closeTextModal();
+}
+
+function closeTextModal() {
+  const modal = document.getElementById("text-annotation-modal");
+  if (modal) modal.style.display = "none";
+  textPosition = null;
+}
+
+document.getElementById("text-modal-ok")?.addEventListener("click", commitTextAnnotation);
+document.getElementById("text-modal-cancel")?.addEventListener("click", closeTextModal);
+document.getElementById("text-modal-close")?.addEventListener("click", closeTextModal);
+
 // --- Shape / color / size selection ---
 for (const shapeId of HIGHLIGHT_SHAPES) {
   const btn = document.getElementById(`shape-${shapeId}`);
@@ -512,31 +748,31 @@ for (const shapeId of HIGHLIGHT_SHAPES) {
     document.querySelectorAll(".shape-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     btn.setAttribute("aria-pressed", "true");
-    // Commit any in-progress shape when switching
     endHighlight();
   });
 }
 
 for (const [colorId, colorValue] of Object.entries(HIGHLIGHT_COLORS)) {
   const chip = document.getElementById(`color-${colorId}`);
+  if (!chip) continue;
   chip.addEventListener("click", () => {
     highlightColor = colorValue;
-    textColor = colorValue; // text annotations use the same selected color
+    textColor = colorValue;
     document.querySelectorAll(".color-chip").forEach((c) => c.classList.remove("active"));
     chip.classList.add("active");
   });
 }
 
 brushSizeInput.addEventListener("input", () => {
-  highlightBrushSize = parseInt(brushSizeInput.value, 10) || 6;
+  highlightBrushSize = parseInt(brushSizeInput.value, 10) || config.highlight.brushSize;
 });
 
 const opacityInput = document.getElementById("highlight-opacity");
 const opacityValue = document.getElementById("opacity-value");
 opacityInput.addEventListener("input", () => {
-  highlightOpacity = parseInt(opacityInput.value, 10) || 60;
+  highlightOpacity = parseInt(opacityInput.value, 10) || config.highlight.defaultOpacity;
   opacityValue.textContent = `${highlightOpacity}%`;
-  redrawAllHighlights(); // redraw existing highlights at new opacity
+  redrawAllHighlights();
 });
 
 clearHighlightsBtn.addEventListener("click", () => {
@@ -547,10 +783,54 @@ clearHighlightsBtn.addEventListener("click", () => {
   clearHighlightCanvas();
 });
 
-// --- Keyboard shortcuts modal ---
-const infoBtn = document.getElementById("info-btn");
+// --- Start Capture button ---
+startCaptureBtn?.addEventListener("click", async () => {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.id) {
+      statusEl.textContent = "No active tab to capture";
+      return;
+    }
+
+    await chrome.sidePanel.open({ windowId: tab.windowId });
+
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
+      format: "png",
+    });
+    if (!dataUrl) {
+      statusEl.textContent = "Capture failed";
+      return;
+    }
+
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ["content.js"],
+    });
+
+    // Give the injected content script a moment to register its message
+    // listener before we try to send START_LASSO. Without this, the first
+    // message can race the listener registration and fail with
+    // "Receiving end does not exist."
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // Notify the content script to start the lasso UI. No response is needed;
+    // if injection or delivery failed, an exception is thrown instead.
+    chrome.tabs.sendMessage(tab.id, {
+      action: "START_LASSO",
+      screenshotUrl: dataUrl,
+    }).catch((err) => {
+      console.error("[vNote] Failed to send START_LASSO to tab", tab.id, ":", err);
+      statusEl.textContent = "Capture failed";
+    });
+  } catch (err) {
+    console.error("[vNote] Start capture failed:", err);
+    statusEl.textContent = "Capture failed";
+  }
+});
+
 const shortcutModal = document.getElementById("shortcut-modal");
 const modalClose = document.getElementById("modal-close");
+const infoBtn = document.getElementById("info-btn");
 
 infoBtn.addEventListener("click", () => {
   shortcutModal.style.display = "flex";
@@ -573,8 +853,13 @@ async function getHighlightedBlob() {
   const img = previewImg;
   if (!img.complete || !img.naturalWidth) return null;
 
-  // Compute how much the annotations extend beyond the image bounds.
   const bounds = computeAnnotationBounds();
+
+  // The highlight canvas pads the image by CANVAS_PAD natural pixels on all
+  // sides, so highlight coords live in highlight-canvas space where the image
+  // origin sits at (CANVAS_PAD, CANVAS_PAD). Convert to image natural coords
+  // so markups line up with the saved/copied image.
+  const PAD = CANVAS_PAD;
 
   let offsetX = 0;
   let offsetY = 0;
@@ -582,12 +867,11 @@ async function getHighlightedBlob() {
   let outHeight = img.naturalHeight;
 
   if (bounds.hasContent) {
-    // Expand canvas to include annotations that stick out beyond the image.
-    const pad = 10; // small padding around the annotation edge
-    const left = Math.min(0, bounds.minX - pad);
-    const top = Math.min(0, bounds.minY - pad);
-    const right = Math.max(img.naturalWidth, bounds.maxX + pad);
-    const bottom = Math.max(img.naturalHeight, bounds.maxY + pad);
+    const pad = 10;
+    const left = Math.min(0, bounds.minX - PAD - pad);
+    const top = Math.min(0, bounds.minY - PAD - pad);
+    const right = Math.max(img.naturalWidth, bounds.maxX - PAD + pad);
+    const bottom = Math.max(img.naturalHeight, bounds.maxY - PAD + pad);
 
     outWidth = right - left;
     outHeight = bottom - top;
@@ -595,19 +879,20 @@ async function getHighlightedBlob() {
     offsetY = -top;
   }
 
-  // Create a canvas large enough to hold both the image and all annotations.
   const out = document.createElement("canvas");
   out.width = outWidth;
   out.height = outHeight;
   const ctx = out.getContext("2d");
 
-  // Draw the captured image at its offset position.
   ctx.drawImage(img, offsetX, offsetY);
 
-  // Composite each highlight onto the expanded canvas with proper offset.
   if (bounds.hasContent) {
+    // Shift highlight-canvas coords into output space: image natural coord
+    // (cx - PAD) is drawn at (offsetX + cx - PAD).
+    const shiftX = offsetX - PAD;
+    const shiftY = offsetY - PAD;
     for (const h of highlights) {
-      drawHighlightEntryOn(ctx, h, offsetX, offsetY);
+      drawHighlightEntryOn(ctx, h, shiftX, shiftY);
     }
   }
 
@@ -653,7 +938,6 @@ emailBtn.addEventListener("click", async () => {
     const blob = await getHighlightedBlob();
     if (!blob) throw new Error("No image data available");
 
-    // Download the capture first so the user can attach it
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -663,15 +947,19 @@ emailBtn.addEventListener("click", async () => {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 
-    // Compose the email with default email client
+    try {
+      await chrome.downloads.showDefaultFolder();
+    } catch (err) {
+      console.error("Failed to open Downloads folder:", err);
+    }
+
     const subject = encodeURIComponent("vNote Capture");
     const body = encodeURIComponent(
-      "Hi,\n\nI've captured a screenshot using vNote and attached it to this email.\n\nBest regards"
+      "Hi,\n\nI've captured a screenshot using vNote. The image is attached to this email.\n\nBest regards"
     );
-    const mailtoUrl = `mailto:?subject=${subject}&body=${body}`;
-    window.location.href = mailtoUrl;
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
 
-    statusEl.textContent = "Image downloaded — compose your email";
+    statusEl.textContent = "Image downloaded — attach it in your email";
   } catch (err) {
     console.error("Failed to email capture:", err);
     statusEl.textContent = "Email failed";
@@ -690,15 +978,113 @@ function initHighlightCanvas() {
   highlightCanvas.addEventListener("mouseup", endHighlight);
   highlightCanvas.addEventListener("mouseleave", endHighlight);
 
-  // Keep the highlight canvas aligned to the rendered image when the panel
-  // is resized (the image is object-fit: contain and letterboxes within the
-  // wrapper, so its rendered rect changes on every resize).
   const resizeObserver = new ResizeObserver(() => {
     if (previewImg.complete && previewImg.naturalWidth > 0) {
       resizeHighlightCanvas();
     }
   });
-  resizeObserver.observe(previewImg.parentElement);
+  resizeObserver.observe(previewWrapper);
 }
 
-initHighlightCanvas();
+// --- Drag-to-pan / scroll-to-pan on the preview wrapper ---
+function initPan() {
+  if (!previewWrapper || !previewStage) return;
+
+  previewWrapper.addEventListener("mousedown", (e) => {
+    // Pan when dragging on empty wrapper area (around the image) or the frame.
+    // The highlight canvas owns mousedown over the image itself for drawing.
+    if (e.target !== previewWrapper && e.target !== previewStage) return;
+    if (e.button !== 0) return;
+    e.preventDefault();
+    isPanning = true;
+    panStart = { x: e.clientX, y: e.clientY };
+    panScrollStart = { left: previewWrapper.scrollLeft, top: previewWrapper.scrollTop };
+    previewWrapper.classList.add("is-panning");
+  });
+
+  previewWrapper.addEventListener("mousemove", (e) => {
+    if (!isPanning) return;
+    const dx = e.clientX - panStart.x;
+    const dy = e.clientY - panStart.y;
+    previewWrapper.scrollLeft = panScrollStart.left - dx;
+    previewWrapper.scrollTop = panScrollStart.top - dy;
+  });
+
+  const endPan = () => {
+    if (!isPanning) return;
+    isPanning = false;
+    previewWrapper.classList.remove("is-panning");
+  };
+  previewWrapper.addEventListener("mouseup", endPan);
+  previewWrapper.addEventListener("mouseleave", endPan);
+  previewWrapper.addEventListener("mouseup", endPan);
+
+  // --- Wheel scroll zooms toward the cursor position ---
+  previewWrapper.addEventListener(
+    "wheel",
+    (e) => {
+      if (!previewImg.complete || !previewImg.naturalWidth) return;
+      e.preventDefault();
+
+      const step = config.viewer.zoomStep || 25;
+      const delta = -e.deltaY; // wheel up = positive = zoom in
+      const targetZoom = Math.min(
+        config.viewer.zoomMax || 500,
+        Math.max(config.viewer.zoomMin || 25, Math.round(currentZoom + (delta > 0 ? step : -step)))
+      );
+      if (targetZoom === currentZoom) return;
+
+      // Cursor position relative to the wrapper (screen space).
+      const rect = previewWrapper.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const cursorImageX = previewWrapper.scrollLeft + sx;
+      const cursorImageY = previewWrapper.scrollTop + sy;
+
+      currentZoom = targetZoom;
+      zoomSlider.value = currentZoom;
+      zoomValue.textContent = `${currentZoom}%`;
+      applyZoom();
+
+      // Re-scroll so the image point under the cursor stays under the cursor.
+      const newScale = currentZoom / 100;
+      previewWrapper.scrollLeft = cursorImageX * newScale - sx;
+      previewWrapper.scrollTop = cursorImageY * newScale - sy;
+    },
+    { passive: false }
+  );
+}
+
+// --- Bootstrap ---
+function initAccordions() {
+  const panels = [
+    { header: "accordion-highlight-header", content: "accordion-highlight-content" },
+    { header: "accordion-actions-header", content: "accordion-actions-content" },
+  ];
+
+  for (const { header, content } of panels) {
+    const h = document.getElementById(header);
+    const c = document.getElementById(content);
+    if (!h || !c) continue;
+
+    const toggle = () => {
+      const expanded = h.classList.toggle("expanded");
+      h.setAttribute("aria-expanded", expanded);
+      c.classList.toggle("open", expanded);
+    };
+
+    h.addEventListener("click", toggle);
+    // Start collapsed (default)
+    h.classList.remove("expanded");
+    h.setAttribute("aria-expanded", "false");
+    c.classList.remove("open");
+  }
+}
+
+// Bootstrap: load config (with defaults + user overrides), then init UI.
+loadConfig().then(() => {
+  applySettingsFromConfig();
+  initHighlightCanvas();
+  initPan();
+  initAccordions();
+});
