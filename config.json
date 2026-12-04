@@ -8,8 +8,8 @@
   },
 
   "highlight": {
-    "defaultOpacity": 90,
-    "brushSize": 6,
+    "defaultOpacity": 50,
+    "brushSize": 2,
     "brushSizeMin": 2,
     "brushSizeMax": 40,
     "annotationFont": "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
