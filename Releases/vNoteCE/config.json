@@ -1,18 +1,31 @@
 {
   "$schema": "config.schema.json",
-  "comment": "vNote — single project config file. Edit these defaults here; they take effect the next time the side panel or a capture opens (no extension restart required). Per-user overrides are stored in chrome.storage.local and merge on top of these defaults.",
+  "comment": "vNote — single project config file. Edit these defaults here; they take effect the next time the side panel or a capture opens (no extension restart required). Per-user overrides are stored in chrome.storage.local and merge on top of these defaults.\n\nCapture settings (applied to the full-page capture overlay):\n  - defaultMode: the capture mode shown by default when a capture starts (rectangle | freeform | window)\n  - modes: the capture modes available to the user\n  - overlayDimColor: CSS color for the dimmed page overlay behind the selection\n  - selectionStrokeColor: CSS color of the selection outline (rectangle/freeform/window)\n  - selectionLineWidth: stroke width in px for the selection outline\n  - selectionLineDash: dash pattern [on, off] for rectangle/freeform outlines; use [] for a solid line\n  - previewThrottleMs: minimum ms between live-preview frames while dragging\n  - format: screenshot image format (png | jpeg)\n\nHighlight / annotation settings (drawn in the side panel):\n  - defaultOpacity: default opacity (0-100) applied to drawn highlights (pen, rect, circle, oval)\n  - brushSize: default brush/pen size in pixels\n  - brushSizeMin / brushSizeMax: allowed range for the brush size slider\n  - annotationFont: font family used for text annotations\n  - annotationFontSize: default font size in pixels for text annotations\n  - annotationFontSizeMin / annotationFontSizeMax: allowed range for the note font size slider\n  - canvasPad: padding (in natural pixels) around the capture so highlights can extend past the image bounds\n  - textBgColor: post-it note background color for text annotations\n  - textTextColor: text color for text annotations\n  - shapes: the highlight/shape tools available to the user\n  - colors: named highlight colors\n\nText annotations always render at 100% opacity; the opacity slider only affects drawn highlights.\n\nViewer settings (zoom & pan of the captured image in the side panel):\n  - zoomMin / zoomMax / zoomStep: zoom range and step size\n  - defaultZoom: default zoom level in percent",
 
   "capture": {
     "defaultMode": "rectangle",
-    "modes": ["rectangle", "freeform", "window"]
+    "modes": ["rectangle", "freeform", "window"],
+    "overlayDimColor": "rgba(0, 0, 0, 0.35)",
+    "selectionStrokeColor": "#00e5ff",
+    "selectionLineWidth": 2,
+    "selectionLineDash": [6, 4],
+    "previewThrottleMs": 50,
+    "format": "png"
   },
 
   "highlight": {
-    "defaultOpacity": 90,
-    "brushSize": 12,
+    "defaultOpacity": 85,
+    "brushSize": 6,
     "brushSizeMin": 2,
     "brushSizeMax": 40,
-    "annotationFont": "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
+    "annotationFont": "Arial, 'Helvetica Neue', Helvetica, sans-serif",
+    "annotationFontSize": 8,
+    "annotationFontSizeMin": 8,
+    "annotationFontSizeMax": 72,
+    "canvasPad": 40,
+    "textBgColor": "#ffd700",
+    "textTextColor": "#000000",
+    "shapes": ["pen", "rect", "circle", "oval", "text", "erase"],
     "colors": {
       "yellow": "#ffd60a",
       "red": "#8b0000",
