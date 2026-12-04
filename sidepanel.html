@@ -87,45 +87,39 @@
       overflow: visible;
     }
 
-    /* Small icons — half size for markup toolbar */
-    button.small-icon {
-      width: 24px;
-      height: 24px;
-      padding: 2px;
-      font-size: 10px;
-      border-radius: 4px;
-    }
-
-    button.small-icon.shape-btn {
-      width: 24px;
-      height: 24px;
-      padding: 2px;
-      font-size: 10px;
-    }
-
-    button.small-icon img.shape-icon,
-    button.small-icon svg.shape-icon {
-      width: 14px;
-      height: 14px;
-    }
-
+    /* Consistent small toolbar buttons & uniform icon sizes */
+    button.small-icon,
+    button.small-icon.shape-btn,
     button.small-icon.capture-btn,
     button.icon-btn.capture-btn {
-      width: 24px;
-      height: 24px;
-      font-size: 14px;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      font-size: 13px;
+      line-height: 1;
+      border-radius: 5px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      line-height: 1;
-      padding: 0;
+      flex-shrink: 0;
+    }
+
+    button.small-icon img.shape-icon,
+    button.small-icon svg.shape-icon,
+    .shape-icon {
+      width: 15px;
+      height: 15px;
+      display: block;
+      object-fit: contain;
+      flex-shrink: 0;
     }
 
     .icon-separator {
       width: 1px;
       height: 18px;
       background: #3f3f46;
-      margin: 0 8px;
+      margin: 0 4px;
+      flex-shrink: 0;
     }
 
     /* Capture pane — fills the rest of the side panel */
@@ -241,11 +235,8 @@
       position: relative;
       display: inline-block;
       line-height: 0;
-      /* no longer used; image/canvas sit directly in .preview-wrapper */
     }
 
-    /* Positioned shrink-wrap frame around the image so the highlight canvas
-       can overlay it exactly while the image stays in-flow for panning. */
     .preview-frame {
       position: relative;
       display: inline-block;
@@ -257,11 +248,8 @@
       width: auto;
       height: auto;
       border-radius: 4px;
-      /* in-flow so it drives the scrollable size; zoom sets inline width/height */
       user-select: none;
       -webkit-user-drag: none;
-      /* width/height are set inline by the zoom logic so the image can
-         overflow the scrollable wrapper for pan/zoom. */
     }
 
     #highlight-canvas {
@@ -304,8 +292,9 @@
       width: 18px;
       height: 18px;
       border-radius: 4px;
-      border: 1px solid rgba(255,255,255,0.3);
+      border: 1px solid rgba(255, 255, 255, 0.3);
       cursor: pointer;
+      flex-shrink: 0;
     }
 
     .color-chip.active {
@@ -334,16 +323,10 @@
 
     /* --- Shape tool buttons --- */
     .shape-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      padding: 6px 8px;
       border-radius: 6px;
       border: 1px solid #3f3f46;
       background: #141416;
       color: #d4d4d8;
-      font-size: 10px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -367,18 +350,6 @@
       background: #f87171;
       color: #09090b;
       border-color: #f87171;
-    }
-
-    .shape-icon {
-      width: 18px;
-      height: 18px;
-      display: block;
-    }
-
-    .shape-label {
-      font-size: 10px;
-      line-height: 1;
-      pointer-events: none;
     }
 
     /* --- Buttons --- */
@@ -417,7 +388,7 @@
       border-color: #6b7280;
     }
 
-    /* Square icon buttons for the action row — visible background so icons show */
+    /* Square icon buttons for the action row */
     button.secondary[id="copy-btn"],
     button.secondary[id="download-btn"],
     button.secondary[id="email-btn"],
@@ -445,7 +416,6 @@
       justify-content: center;
     }
 
-    /* Make dark icons visible on dark button backgrounds */
     button.secondary[id="download-btn"] img.shape-icon,
     button.secondary[id="email-btn"] img.shape-icon,
     button.secondary[id="share-btn"] img.shape-icon {
@@ -454,7 +424,6 @@
       height: 20px;
     }
 
-    /* Dark icons stay dark on the bright copy button */
     button.primary[id="copy-btn"] img.shape-icon {
       filter: grayscale(0.3);
       width: 20px;
@@ -465,7 +434,6 @@
       opacity: 0.4;
     }
 
-    /* Trash and Reset icon buttons — square, light icons on dark bg */
     button[id="clear-highlights"],
     button[id="reset-capture"] {
       width: 44px;
@@ -498,12 +466,6 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-    }
-
-    button.icon-btn.capture-btn {
-      width: 60px;
-      height: 60px;
-      font-size: 30px;
     }
 
     button.icon-btn:hover {
@@ -546,6 +508,7 @@
     }
 
     .modal-content {
+      position: relative;
       background: #1c1c20;
       border: 1px solid #2c2c32;
       border-radius: 10px;
@@ -682,7 +645,6 @@
       max-height: 400px;
       padding: 10px 12px;
     }
-
   </style>
 </head>
 <body>
@@ -722,46 +684,12 @@
     </div>
   </div>
 
-  <div id="shortcut-modal" class="modal">
-    <div class="modal-content">
-      <button type="button" class="modal-close" id="modal-close">&times;</button>
-      <h2>Keyboard Shortcuts</h2>
-      <table class="shortcut-table">
-        <thead>
-          <tr><th>Key</th><th>Action</th></tr>
-        </thead>
-        <tbody>
-          <tr><td><kbd>Esc</kbd></td><td>Cancel capture and close overlay</td></tr>
-          <tr><td><kbd>R</kbd></td><td>Switch to Rectangle mode</td></tr>
-          <tr><td><kbd>F</kbd></td><td>Switch to Freeform mode</td></tr>
-          <tr><td><kbd>W</kbd></td><td>Switch to Window mode</td></tr>
-          <tr><td><kbd>Shift</kbd></td><td>Constrain proportions (during drag)</td></tr>
-          <tr><td><kbd>Alt</kbd></td><td>Center from click point (during drag)</td></tr>
-          <tr><td><kbd>Scroll / drag</kbd></td><td>Pan the captured image</td></tr>
-          <tr><td><kbd>Wheel on image</kbd></td><td>Zoom in / out toward cursor</td></tr>
-          <tr><td><kbd>+ / -</kbd></td><td>Zoom in / out</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- Text annotation dialog -->
-  <div id="text-annotation-modal" class="modal">
-    <div class="modal-content">
-      <button type="button" class="modal-close" id="text-modal-close">&times;</button>
-      <h2>Add Note</h2>
-      <textarea id="text-annotation-input" placeholder="Type your note here (press Enter for a new line)..."></textarea>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="secondary" id="text-modal-cancel">Cancel</button>
-        <button type="button" class="primary" id="text-modal-ok">OK</button>
-      </div>
-    </div>
-  </div>
-
   <!-- Single top toolbar frame — everything inline on one line -->
   <div class="toolbar-frame" id="accordion-highlight">
     <div class="toolbar-left">
-      <button type="button" id="start-capture" class="icon-btn capture-btn small-icon" title="Start Capture">📷</button>
+      <button type="button" id="start-capture" class="shape-btn capture-btn small-icon" title="Start Capture">
+        <img class="shape-icon" src="icons/camera.png" alt="Start Capture" onerror="this.style.display='none';this.parentElement.textContent='📷';" />
+      </button>
       <button type="button" class="shape-btn active small-icon" id="shape-pen" data-shape="pen" aria-pressed="true" title="Pen — freehand drawing">
         <img class="shape-icon" src="icons/pen1.png" alt="Pen" />
       </button>
@@ -855,16 +783,17 @@
           <button type="button" class="primary" id="copy-btn" disabled title="Copy Image to Clipboard">
             <img class="shape-icon" src="icons/copy.png" alt="Copy" onerror="this.style.display='none';this.parentElement.textContent='📋';" />
           </button>
-        <button type="button" class="secondary" id="download-btn" disabled title="Download PNG">
-          <img class="shape-icon" src="icons/download.png" alt="Download" onerror="this.style.display='none';this.parentElement.textContent='⬇';" />
-        </button>
-        <button type="button" class="secondary" id="email-btn" disabled title="Email Capture">
-          <img class="shape-icon" src="icons/mail.png" alt="Email" onerror="this.style.display='none';this.parentElement.textContent='✉';" />
-        </button>
-        <button type="button" class="secondary" id="share-btn" disabled title="Share Capture">
-          <img class="shape-icon" src="icons/share.png" alt="Share" onerror="this.style.display='none';this.parentElement.textContent='⤴';" />
-        </button>
-        <button type="button" class="secondary" id="more-features-btn" disabled title="Pro Version">More Features</button>
+          <button type="button" class="secondary" id="download-btn" disabled title="Download PNG">
+            <img class="shape-icon" src="icons/download.png" alt="Download" onerror="this.style.display='none';this.parentElement.textContent='⬇';" />
+          </button>
+          <button type="button" class="secondary" id="email-btn" disabled title="Email Capture">
+            <img class="shape-icon" src="icons/mail.png" alt="Email" onerror="this.style.display='none';this.parentElement.textContent='✉';" />
+          </button>
+          <button type="button" class="secondary" id="share-btn" disabled title="Share Capture">
+            <img class="shape-icon" src="icons/share.png" alt="Share" onerror="this.style.display='none';this.parentElement.textContent='⤴';" />
+          </button>
+          <button type="button" class="secondary" id="more-features-btn" disabled title="Pro Version">More Features</button>
+        </div>
       </div>
     </div>
   </div>

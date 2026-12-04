@@ -37,15 +37,15 @@
       "capture": true,
       "pen": true,
       "rect": true,
-      "circle": true,
+      "circle": false,
       "oval": true,
       "text": true,
       "erase": true,
       "clear": true,
-      "reset": true
+      "reset": false  
     },
     "features": {
-      "showInfoButton": true,
+      "showInfoButton": false,
       "showActionsButton": true,
       "showModeBadge": true,
       "showStatusText": true,
@@ -54,7 +54,7 @@
       "showEmailButton": true,
       "showShareButton": true,
       "showMoreFeaturesButton": true,
-      "showZoomBar": true,
+      "showZoomBar": false,
       "showMarkupOptions": true,
       "showOptionsPane": true,
       "showActionsPane": true

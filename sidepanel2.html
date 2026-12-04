@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vNote Capture — Live Preview</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #141416;
+      color: #f4f4f5;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      height: 100vh;
+      overflow-y: auto;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    h1 {
+      font-size: 15px;
+      margin: 0;
+      font-weight: 600;
+    }
+
+    /* Single top toolbar frame — everything inline on one line */
+    .toolbar-frame {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 12px;
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      border-radius: 8px;
+      margin-bottom: 8px;
+      flex-wrap: nowrap;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+
+    .toolbar-colors {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+
+    /* Markup options — aligned to the very top, default open, no frame title */
+    .accordion.markup-open {
+      margin-top: 0;
+    }
+
+    .accordion.markup-open .accordion-content {
+      max-height: none !important;
+      padding: 10px 12px;
+      overflow: visible;
+    }
+
+    /* Small icons — half size for markup toolbar */
+    button.small-icon {
+      width: 24px;
+      height: 24px;
+      padding: 2px;
+      font-size: 10px;
+      border-radius: 4px;
+    }
+
+    button.small-icon.shape-btn {
+      width: 24px;
+      height: 24px;
+      padding: 2px;
+      font-size: 10px;
+    }
+
+    button.small-icon img.shape-icon,
+    button.small-icon svg.shape-icon {
+      width: 14px;
+      height: 24px;
+    }
+
+    button.small-icon.capture-btn,
+    button.icon-btn.capture-btn {
+      width: 14px;
+      height: 24px;
+      font-size: 14px;
+      display: inline-flex;
+      align-items: top;
+      justify-content: center;
+      line-height: 1;
+      padding: 0;
+    }
+
+    .icon-separator {
+      width: 1px;
+      height: 18px;
+      background: #3f3f46;
+      margin: 0 8px;
+    }
+
+    /* Capture pane — fills the rest of the side panel */
+    .capture-pane {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    .capture-pane .preview-wrapper {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+    }
+
+    /* Options panel (sliders + actions) — shown only via the 3-dots button, closed by default */
+    .accordion.options-pane {
+      display: none;
+    }
+
+    .accordion.options-pane.open {
+      display: block;
+    }
+
+    .accordion.options-pane .accordion-content {
+      max-height: none !important;
+      padding: 10px 12px;
+      overflow: visible;
+    }
+
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(0, 229, 255, 0.15);
+      color: #00e5ff;
+      border: 1px solid rgba(0, 229, 255, 0.35);
+    }
+
+    #status {
+      font-size: 12px;
+      color: #a1a1aa;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .setting-row label {
+      color: #d4d4d8;
+      font-weight: 500;
+    }
+
+    select {
+      background: #141416;
+      color: #f4f4f5;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* --- Preview area (scrollable, zoomable) --- */
+    .preview-wrapper {
+      flex: 1 1 auto;
+      min-height: 240px;
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+      overflow: auto;
+      border: 1px dashed #3f3f46;
+      border-radius: 10px;
+      background:
+        linear-gradient(45deg, #1f1f23 25%, transparent 25%),
+        linear-gradient(-45deg, #1f1f23 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1f1f23 75%),
+        linear-gradient(-45deg, transparent 75%, #1f1f23 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      cursor: grab;
+    }
+
+    .preview-wrapper:active {
+      cursor: grabbing;
+    }
+
+    .preview-wrapper.is-panning {
+      cursor: grabbing;
+    }
+
+    .preview-stage {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+      /* no longer used; image/canvas sit directly in .preview-wrapper */
+    }
+
+    /* Positioned shrink-wrap frame around the image so the highlight canvas
+       can overlay it exactly while the image stays in-flow for panning. */
+    .preview-frame {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+    }
+
+    #preview-img {
+      display: block;
+      width: auto;
+      height: auto;
+      border-radius: 4px;
+      /* in-flow so it drives the scrollable size; zoom sets inline width/height */
+      user-select: none;
+      -webkit-user-drag: none;
+      /* width/height are set inline by the zoom logic so the image can
+         overflow the scrollable wrapper for pan/zoom. */
+    }
+
+    #highlight-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      border-radius: 4px;
+      display: none;
+      transform-origin: 0 0;
+    }
+
+    #placeholder {
+      font-size: 13px;
+      color: #71717a;
+      text-align: center;
+      line-height: 1.5;
+      z-index: 0;
+      align-self: center;
+      justify-self: center;
+      padding: 40px 20px;
+    }
+
+    /* --- Highlight controls --- */
+    .highlight-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .color-chip {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: 1px solid rgba(255,255,255,0.3);
+      cursor: pointer;
+    }
+
+    .color-chip.active {
+      box-shadow: 0 0 0 2px #fff;
+    }
+
+    .brush-slider {
+      width: 110px;
+      cursor: pointer;
+    }
+
+    .btn-clear-highlights {
+      padding: 6px 12px;
+      border: 1px solid #ef4444;
+      border-radius: 6px;
+      background: transparent;
+      color: #f87171;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-clear-highlights:hover {
+      background: rgba(239, 68, 68, 0.15);
+    }
+
+    /* --- Shape tool buttons --- */
+    .shape-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #3f3f46;
+      background: #141416;
+      color: #d4d4d8;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .shape-btn:hover {
+      border-color: #6b7280;
+    }
+
+    .shape-btn.active {
+      background: #00e5ff;
+      color: #09090b;
+      border-color: #00e5ff;
+    }
+
+    .shape-btn.erase-btn {
+      color: #f87171;
+      border-color: #f87171;
+    }
+
+    .shape-btn.erase-btn.active {
+      background: #f87171;
+      color: #09090b;
+      border-color: #f87171;
+    }
+
+    .shape-icon {
+      width: 18px;
+      height: 18px;
+      display: block;
+    }
+
+    .shape-label {
+      font-size: 10px;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* --- Buttons --- */
+    button.primary {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      background: #00e5ff;
+      color: #09090b;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    button.primary:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    button.primary:hover:not(:disabled) {
+      filter: brightness(1.1);
+    }
+
+    button.secondary {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid #3f3f46;
+      background: transparent;
+      color: #d4d4d8;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    button.secondary:hover {
+      border-color: #6b7280;
+    }
+
+    /* Square icon buttons for the action row — visible background so icons show */
+    button.secondary[id="copy-btn"],
+    button.secondary[id="download-btn"],
+    button.secondary[id="email-btn"],
+    button.secondary[id="share-btn"] {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #1c1c20;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button.primary[id="copy-btn"] {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #00e5ff;
+      border: 1px solid #00e5ff;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Make dark icons visible on dark button backgrounds */
+    button.secondary[id="download-btn"] img.shape-icon,
+    button.secondary[id="email-btn"] img.shape-icon,
+    button.secondary[id="share-btn"] img.shape-icon {
+      filter: invert(1) grayscale(1) brightness(1.3);
+      width: 20px;
+      height: 20px;
+    }
+
+    /* Dark icons stay dark on the bright copy button */
+    button.primary[id="copy-btn"] img.shape-icon {
+      filter: grayscale(0.3);
+      width: 20px;
+      height: 20px;
+    }
+
+    button.secondary:disabled img.shape-icon {
+      opacity: 0.4;
+    }
+
+    /* Trash and Reset icon buttons — square, light icons on dark bg */
+    button[id="clear-highlights"],
+    button[id="reset-capture"] {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #1c1c20;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button[id="clear-highlights"] img.shape-icon,
+    button[id="reset-capture"] img.shape-icon {
+      filter: invert(1) grayscale(1) brightness(1.3);
+      width: 20px;
+      height: 20px;
+    }
+
+    button.icon-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      border: 1px solid #3f3f46;
+      background: #141416;
+      color: #d4d4d8;
+      font-size: 16px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button.icon-btn.capture-btn {
+      width: 30px;
+      height: 60px;
+      padding: 20px;
+      align-items: left;
+      font-size: 30px;
+    }
+
+    button.icon-btn:hover {
+      border-color: #00e5ff;
+      color: #00e5ff;
+    }
+
+    /* --- Info / shortcuts button --- */
+    .info-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 1px solid #3f3f46;
+      background: #141416;
+      color: #d4d4d8;
+      font-size: 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      margin-left: 8px;
+    }
+
+    .info-btn:hover {
+      border-color: #00e5ff;
+      color: #00e5ff;
+    }
+
+    /* --- Shortcut modal --- */
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      background: rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(4px);
+      align-items: center;
+      justify-content: center;
+    }
+
+    .modal-content {
+      background: #1c1c20;
+      border: 1px solid #2c2c32;
+      border-radius: 10px;
+      padding: 20px 24px;
+      min-width: 320px;
+      max-width: 90vw;
+      max-height: 80vh;
+      overflow-y: auto;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .modal-close {
+      position: absolute;
+      top: 10px;
+      right: 14px;
+      background: transparent;
+      border: none;
+      color: #a1a1aa;
+      font-size: 22px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0 6px;
+    }
+
+    .modal-close:hover {
+      color: #f4f4f5;
+    }
+
+    .modal h2 {
+      margin: 0 0 16px 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: #f4f4f5;
+    }
+
+    .shortcut-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .shortcut-table th {
+      text-align: left;
+      color: #a1a1aa;
+      padding: 6px 8px;
+      border-bottom: 1px solid #2c2c32;
+    }
+
+    .shortcut-table td {
+      padding: 8px;
+      border-bottom: 1px solid #2c2c32;
+      color: #f4f4f5;
+    }
+
+    .shortcut-table kbd {
+      background: #2c2c32;
+      border: 1px solid #3f3f46;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-family: monospace;
+      font-size: 11px;
+      color: #00e5ff;
+    }
+
+    /* --- Text annotation dialog --- */
+    #text-annotation-modal .modal-content {
+      max-width: 420px;
+    }
+
+    #text-annotation-input {
+      width: 100%;
+      min-height: 140px;
+      font-family: inherit;
+      font-size: 14px;
+      padding: 10px;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      background: #141416;
+      color: #f4f4f5;
+      margin-bottom: 12px;
+      resize: vertical;
+    }
+
+    #text-annotation-input::placeholder {
+      color: #71717a;
+    }
+
+    /* --- Accordion panels --- */
+    .accordion {
+      border: 1px solid #2c2c32;
+      border-radius: 8px;
+      background: #1c1c20;
+      margin: 0;
+    }
+
+    .accordion-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #1c1c20;
+      border-bottom: 1px solid #2c2c32;
+      border-radius: 8px 8px 0 0;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: #d4d4d8;
+      user-select: none;
+    }
+
+    .accordion-header:hover {
+      background: #24242a;
+    }
+
+    .accordion-header .arrow {
+      font-size: 10px;
+      color: #a1a1aa;
+      transition: transform 0.2s ease;
+    }
+
+    .accordion-header.expanded .arrow {
+      transform: rotate(180deg);
+    }
+
+    .accordion-content {
+      padding: 0;
+      overflow: hidden;
+      max-height: 0;
+      transition: max-height 0.25s ease;
+      border-radius: 0 0 8px 8px;
+    }
+
+    .accordion-content.open {
+      max-height: 400px;
+      padding: 10px 12px;
+    }
+
+  </style>
+</head>
+<body>
+  <div id="shortcut-modal" class="modal">
+    <div class="modal-content">
+      <button type="button" class="modal-close" id="modal-close">&times;</button>
+      <h2>Keyboard Shortcuts</h2>
+      <table class="shortcut-table">
+        <thead>
+          <tr><th>Key</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>Esc</kbd></td><td>Cancel capture and close overlay</td></tr>
+          <tr><td><kbd>R</kbd></td><td>Switch to Rectangle mode</td></tr>
+          <tr><td><kbd>F</kbd></td><td>Switch to Freeform mode</td></tr>
+          <tr><td><kbd>W</kbd></td><td>Switch to Window mode</td></tr>
+          <tr><td><kbd>Shift</kbd></td><td>Constrain proportions (during drag)</td></tr>
+          <tr><td><kbd>Alt</kbd></td><td>Center from click point (during drag)</td></tr>
+          <tr><td><kbd>Scroll / drag</kbd></td><td>Pan the captured image</td></tr>
+          <tr><td><kbd>Wheel on image</kbd></td><td>Zoom in / out toward cursor</td></tr>
+          <tr><td><kbd>+ / -</kbd></td><td>Zoom in / out</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Text annotation dialog -->
+  <div id="text-annotation-modal" class="modal">
+    <div class="modal-content">
+      <button type="button" class="modal-close" id="text-modal-close">&times;</button>
+      <h2>Add Note</h2>
+      <textarea id="text-annotation-input" placeholder="Type your note here (press Enter for a new line)..."></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="secondary" id="text-modal-cancel">Cancel</button>
+        <button type="button" class="primary" id="text-modal-ok">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="shortcut-modal" class="modal">
+    <div class="modal-content">
+      <button type="button" class="modal-close" id="modal-close">&times;</button>
+      <h2>Keyboard Shortcuts</h2>
+      <table class="shortcut-table">
+        <thead>
+          <tr><th>Key</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>Esc</kbd></td><td>Cancel capture and close overlay</td></tr>
+          <tr><td><kbd>R</kbd></td><td>Switch to Rectangle mode</td></tr>
+          <tr><td><kbd>F</kbd></td><td>Switch to Freeform mode</td></tr>
+          <tr><td><kbd>W</kbd></td><td>Switch to Window mode</td></tr>
+          <tr><td><kbd>Shift</kbd></td><td>Constrain proportions (during drag)</td></tr>
+          <tr><td><kbd>Alt</kbd></td><td>Center from click point (during drag)</td></tr>
+          <tr><td><kbd>Scroll / drag</kbd></td><td>Pan the captured image</td></tr>
+          <tr><td><kbd>Wheel on image</kbd></td><td>Zoom in / out toward cursor</td></tr>
+          <tr><td><kbd>+ / -</kbd></td><td>Zoom in / out</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Text annotation dialog -->
+  <div id="text-annotation-modal" class="modal">
+    <div class="modal-content">
+      <button type="button" class="modal-close" id="text-modal-close">&times;</button>
+      <h2>Add Note</h2>
+      <textarea id="text-annotation-input" placeholder="Type your note here (press Enter for a new line)..."></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="secondary" id="text-modal-cancel">Cancel</button>
+        <button type="button" class="primary" id="text-modal-ok">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Single top toolbar frame — everything inline on one line -->
+  <div class="toolbar-frame" id="accordion-highlight">
+    <div class="toolbar-left">
+      <button type="button" id="start-capture" class="icon-btn capture-btn small-icon" title="Start Capture">📷</button>
+      <button type="button" class="shape-btn active small-icon" id="shape-pen" data-shape="pen" aria-pressed="true" title="Pen — freehand drawing">
+        <img class="shape-icon" src="icons/pen1.png" alt="Pen" />
+      </button>
+      <button type="button" class="shape-btn small-icon" id="shape-rect" data-shape="rect" title="Rectangle">
+        <svg class="shape-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/></svg>
+      </button>
+      <button type="button" class="shape-btn small-icon" id="shape-oval" data-shape="oval" title="Oval">
+        <svg class="shape-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="12" rx="10" ry="6"/></svg>
+      </button>
+      <button type="button" class="shape-btn small-icon" id="shape-circle" data-shape="circle" title="Circle" style="display:none;">
+        <svg class="shape-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/></svg>
+      </button>
+      <button type="button" class="shape-btn small-icon" id="shape-text" data-shape="text" title="Text annotation">
+        <svg class="shape-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 10 8 9"/></svg>
+      </button>
+      <button type="button" class="shape-btn erase-btn small-icon" id="shape-erase" data-shape="erase" title="Erase highlight">
+        <img class="shape-icon" src="icons/eraser.png" alt="Erase" />
+      </button>
+      <div class="icon-separator"></div>
+      <button type="button" class="shape-btn small-icon" id="clear-highlights" disabled title="Clear Highlights">
+        <img class="shape-icon" src="icons/trash.png" alt="Clear Highlights" />
+      </button>
+      <button type="button" class="shape-btn small-icon" id="reset-capture" disabled title="Reset Capture">
+        <img class="shape-icon" src="icons/reset.png" alt="Reset Capture" />
+      </button>
+    </div>
+
+    <div class="toolbar-colors">
+      <span style="font-size:11px;color:#a1a1aa;">Highlight</span>
+      <div class="color-chip active" id="color-yellow" style="background:#ffd60a;" title="Yellow" aria-label="Yellow highlight"></div>
+      <div class="color-chip" id="color-red" style="background:#8b0000;" title="Red" aria-label="Red highlight"></div>
+      <div class="color-chip" id="color-green" style="background:#22c55e;" title="Green" aria-label="Green highlight"></div>
+      <div class="color-chip" id="color-blue" style="background:#2563eb;" title="Blue" aria-label="Blue highlight"></div>
+      <div class="color-chip" id="color-black" style="background:#0a0a0a;" title="Black" aria-label="Black highlight"></div>
+    </div>
+
+    <div class="toolbar-right">
+      <button type="button" id="actions-toggle" class="icon-btn small-icon" title="Actions" aria-expanded="false">⋮</button>
+      <span id="mode-badge" class="badge" style="display:none;">Rectangle</span>
+      <span id="status" style="display:none;">Waiting...</span>
+    </div>
+  </div>
+
+  <!-- Capture pane — fills the rest of the side panel -->
+  <div class="capture-pane">
+    <div class="preview-wrapper">
+      <span id="placeholder">Click the extension icon and drag on the page to capture in high resolution.</span>
+      <div class="preview-frame">
+        <img id="preview-img" alt="Captured image" draggable="false" />
+        <canvas id="highlight-canvas"></canvas>
+      </div>
+    </div>
+
+    <!-- Zoom bar — pinned row below preview -->
+    <div class="setting-row viewer-controls">
+      <label for="zoom-slider">Zoom</label>
+      <button type="button" class="icon-btn" id="zoom-out" title="Zoom out">−</button>
+      <input type="range" id="zoom-slider" min="25" max="500" value="100" class="brush-slider" />
+      <button type="button" class="icon-btn" id="zoom-in" title="Zoom in">+</button>
+      <span id="zoom-value" style="font-size:11px;color:#a1a1aa;min-width:28px;">100%</span>
+      <span style="font-size:11px;color:#a1a1aa;">Scroll or drag to pan • highlights move with the image</span>
+    </div>
+  </div>
+
+  <!-- Options accordion (sliders) — closed by default, opened via the 3-dots button top right -->
+  <div class="accordion options-pane" id="accordion-options">
+    <div class="accordion-content" id="accordion-options-content" style="max-height:none;padding:10px 12px;">
+      <div id="slider-note-size" style="display:flex;align-items:center;gap:6px;">
+        <span style="font-size:11px;color:#a1a1aa;">Note size</span>
+        <input type="range" id="annotation-font-size" min="8" max="72" value="16" class="brush-slider" />
+        <span id="annotation-font-size-value" style="font-size:11px;color:#a1a1aa;min-width:24px;">16</span>
+      </div>
+      <div id="slider-brush-size" style="display:flex;align-items:center;gap:6px;">
+        <span style="font-size:11px;color:#a1a1aa;">Highlight Size</span>
+        <input type="range" id="brush-size" min="2" max="40" value="6" class="brush-slider" />
+      </div>
+      <div id="slider-opacity" style="display:flex;align-items:center;gap:6px;">
+        <span style="font-size:11px;color:#a1a1aa;">Opacity</span>
+        <input type="range" id="highlight-opacity" min="0" max="100" value="85" class="brush-slider" />
+        <span id="opacity-value" style="font-size:11px;color:#a1a1aa;min-width:24px;">85%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Actions — toggled by the 3-dots button in the header (no frame title) -->
+  <div class="accordion actions-pane" id="accordion-actions">
+    <div class="accordion-content" id="accordion-actions-content" style="max-height:none;padding:10px 12px;">
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button type="button" id="info-btn" class="secondary" title="Keyboard shortcuts" style="width:100%;text-align:left;">ℹ️ Keyboard shortcuts</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="primary" id="copy-btn" disabled title="Copy Image to Clipboard">
+            <img class="shape-icon" src="icons/copy.png" alt="Copy" onerror="this.style.display='none';this.parentElement.textContent='📋';" />
+          </button>
+        <button type="button" class="secondary" id="download-btn" disabled title="Download PNG">
+          <img class="shape-icon" src="icons/download.png" alt="Download" onerror="this.style.display='none';this.parentElement.textContent='⬇';" />
+        </button>
+        <button type="button" class="secondary" id="email-btn" disabled title="Email Capture">
+          <img class="shape-icon" src="icons/mail.png" alt="Email" onerror="this.style.display='none';this.parentElement.textContent='✉';" />
+        </button>
+        <button type="button" class="secondary" id="share-btn" disabled title="Share Capture">
+          <img class="shape-icon" src="icons/share.png" alt="Share" onerror="this.style.display='none';this.parentElement.textContent='⤴';" />
+        </button>
+        <button type="button" class="secondary" id="more-features-btn" disabled title="Pro Version">More Features</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
