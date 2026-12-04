@@ -13,9 +13,10 @@ A Chrome Extension (Manifest V3) that lets you draw a lasso over any webpage and
 | **Window mode** | Click to capture the element under the cursor (auto-detects bounding box). |
 | **Live side-panel preview** | See the capture update in real time as you drag. |
 | **Highlight tool** | Draw semi-transparent highlights (yellow, red, green, blue, black) directly on the captured image in the side panel. |
-| **Handwriting font** | Annotations use a handwriting-style font, configurable via `config.json` (`annotationFont`). |
+| **Annotation font** | Annotations use a clean sans-serif font (Arial by default), configurable via `config.json` (`annotationFont`). |
 | **Copy to clipboard** | Copy the plain capture or the highlighted version. |
 | **Download PNG** | Save the capture (with highlights) as a PNG file. |
+| **Email / Share** | Paste into webmail (Gmail, Outlook) or share via the Web Share API. |
 | **Persistent default mode** | Your chosen default capture mode is saved across sessions. |
 | **Keyboard shortcuts** | `Esc` cancel, `R` rectangle, `F` freeform, `W` window. |
 | **Zoom & pan** | Zoom slider / +/- buttons scale only the capture panel; drag or scroll to pan within it. |
@@ -25,9 +26,9 @@ A Chrome Extension (Manifest V3) that lets you draw a lasso over any webpage and
 
 ## Configuration (`config.json`)
 
-All settings live in **`config.json`** at the project root — capture default mode, highlight default opacity/brush size/colors/annotation font, and viewer zoom limits. `sidepanel.js` loads `config.json` and merges any per-user overrides stored in `chrome.storage.local` (key `vnoteSettings`). Changes to `config.json` (or storage) take effect the **next time the side panel opens or a capture starts** — you do **not** need to reload the extension.
+All settings live in **`config.json`** at the project root. `sidepanel.js` loads `config.json` and merges any per-user overrides stored in `chrome.storage.local` (key `vnoteSettings`). Changes to `config.json` (or storage) take effect the **next time the side panel opens or a capture starts** — you do **not** need to reload the extension.
 
-Highlight defaults ship at **85% opacity** with more saturated colors (yellow `#ffd60a`, red `#8b0000`, green `#22c55e`, blue `#2563eb`, black `#0a0a0a`). The annotation font defaults to a handwriting-style stack: `'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive`.
+You can edit `config.json` manually to tune capture behavior, highlight defaults, and viewer zoom limits without touching any code.
 
 Example `config.json`:
 
@@ -36,14 +37,27 @@ Example `config.json`:
   "$schema": "config.schema.json",
   "capture": {
     "defaultMode": "rectangle",
-    "modes": ["rectangle", "freeform", "window"]
+    "modes": ["rectangle", "freeform", "window"],
+    "overlayDimColor": "rgba(0, 0, 0, 0.35)",
+    "selectionStrokeColor": "#00e5ff",
+    "selectionLineWidth": 2,
+    "selectionLineDash": [6, 4],
+    "previewThrottleMs": 50,
+    "format": "png"
   },
   "highlight": {
     "defaultOpacity": 85,
     "brushSize": 6,
     "brushSizeMin": 2,
     "brushSizeMax": 40,
-    "annotationFont": "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
+    "annotationFont": "Arial, 'Helvetica Neue', Helvetica, sans-serif",
+    "annotationFontSize": 8,
+    "annotationFontSizeMin": 8,
+    "annotationFontSizeMax": 72,
+    "canvasPad": 40,
+    "textBgColor": "#ffd700",
+    "textTextColor": "#000000",
+    "shapes": ["pen", "rect", "circle", "oval", "text", "erase"],
     "colors": {
       "yellow": "#ffd60a",
       "red": "#8b0000",
@@ -61,21 +75,66 @@ Example `config.json`:
 }
 ```
 
+### Capture settings
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `capture.defaultMode` | string | `"rectangle"` | Capture mode shown by default when a capture starts (`rectangle` \| `freeform` \| `window`). |
+| `capture.modes` | array | `["rectangle","freeform","window"]` | Capture modes available to the user. |
+| `capture.overlayDimColor` | string | `"rgba(0,0,0,0.35)"` | CSS color for the dimmed page overlay behind the selection. |
+| `capture.selectionStrokeColor` | string | `"#00e5ff"` | CSS color of the selection outline. |
+| `capture.selectionLineWidth` | number | `2` | Stroke width in px for the selection outline. |
+| `capture.selectionLineDash` | array | `[6, 4]` | Dash pattern `[on, off]` for rectangle/freeform outlines; use `[]` for a solid line. |
+| `capture.previewThrottleMs` | number | `50` | Minimum ms between live-preview frames while dragging. |
+| `capture.format` | string | `"png"` | Screenshot image format (`png` \| `jpeg`). |
+
+### Highlight / annotation settings
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `highlight.defaultOpacity` | number | `85` | Default opacity (0-100) applied to drawn highlights (pen, rect, circle, oval). |
+| `highlight.brushSize` | number | `6` | Default brush/pen size in pixels. |
+| `highlight.brushSizeMin` | number | `2` | Minimum brush size for the slider. |
+| `highlight.brushSizeMax` | number | `40` | Maximum brush size for the slider. |
+| `highlight.annotationFont` | string | `"Arial, 'Helvetica Neue', Helvetica, sans-serif"` | Font family used for text annotations. |
+| `highlight.annotationFontSize` | number | `8` | Default font size in pixels for text annotations. |
+| `highlight.annotationFontSizeMin` | number | `8` | Minimum font size for the note font size slider. |
+| `highlight.annotationFontSizeMax` | number | `72` | Maximum font size for the note font size slider. |
+| `highlight.canvasPad` | number | `40` | Padding (natural px) around the capture so highlights can extend past the image bounds. |
+| `highlight.textBgColor` | string | `"#ffd700"` | Post-it note background color for text annotations. |
+| `highlight.textTextColor` | string | `"#000000"` | Text color for text annotations. |
+| `highlight.shapes` | array | `["pen","rect","circle","oval","text","erase"]` | Highlight/shape tools available to the user. |
+| `highlight.colors` | object | see example | Named highlight colors used by the color chips. |
+
+Text annotations always render at 100% opacity; the opacity slider only affects drawn highlights.
+
+### Viewer settings
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `viewer.zoomMin` | number | `25` | Minimum zoom level in percent. |
+| `viewer.zoomMax` | number | `500` | Maximum zoom level in percent. |
+| `viewer.zoomStep` | number | `25` | Zoom step size in percent (slider, +/- buttons, wheel). |
+| `viewer.defaultZoom` | number | `100` | Default zoom level in percent. |
+
 ---
 
 ## Architecture
 
-The extension follows a standard Manifest V3 architecture with four communicating parts:
+See **[`Documents/architecture.md`](architecture.md)** for the full system architecture, component diagram, and data flow.
+
+Short version:
 
 ```
 CRExtension1/
-├── config.json          # Single project config file (defaults + annotation font)
+├── config.json          # Single project config file (defaults + live settings)
 ├── manifest.json        # Extension manifest (permissions, entry points, icons)
 ├── background.js        # Service worker: tab capture, script injection
 ├── content.js           # Injected page script: full-screen lasso overlay, capture, clipboard
 ├── sidepanel.html       # Side panel UI: preview, highlight controls, copy/download
-├── sidepanel.js         # Side panel logic: preview rendering, highlight canvas, copy/download
+├── sidepanel.js         # Side panel logic: config loading, highlight canvas, copy/download
 ├── Documents/README.md  # This file
+├── Documents/architecture.md  # Full architecture + data flow
 └── Documents/privacy.md # Privacy policy
 ```
 
@@ -189,13 +248,14 @@ Highlights stay aligned to the image when you zoom, pan, resize the side panel, 
 | `content.js` | Page-injected overlay. Handles all capture UI, geometry, cropping, clipboard, and preview streaming. |
 | `sidepanel.html` | Side panel markup: header, Start Capture button, mode selector, preview area with highlight canvas, controls, copy/download buttons, zoom slider below the capture panel, More Features button. |
 | `sidepanel.js` | Side panel runtime: config loading, message handling, highlight drawing, composite copy/download, persistent storage, zoom and pan. |
-| `config.json` | Single project config file: default capture mode, highlight opacity/brush/colors/annotation font, viewer zoom min/max/step. Loaded live — no restart needed. |
+| `config.json` | Single project config file: default capture mode, capture overlay colors/stroke/throttle, highlight opacity/brush/colors/annotation font, text annotation colors, viewer zoom min/max/step. Loaded live — no restart needed. |
+| `Documents/README.md` | This file. |
+| `Documents/architecture.md` | Full system architecture, component design, and data flow. |
+| `Documents/privacy.md` | Privacy policy. |
 | `icons/icon16.png`, `icons/icon48.png`, `icons/icon128.png` | Extension toolbar icons (from `snipp2.jpg`). |
 | `icons/snipp2.jpg` | Source image for extension icons. |
 | `icons/pen1.png` | Pen tool icon (black background, white picture). |
 | `icons/eraser.png` | Erase tool icon (black background, white picture). |
-| `Documents/README.md` | This file. |
-| `Documents/privacy.md` | Privacy policy. |
 
 ---
 
@@ -208,6 +268,7 @@ Highlights stay aligned to the image when you zoom, pan, resize the side panel, 
 | Copy to clipboard fails | Some sites block the Clipboard API. Use the side panel's **Copy** button; if it still fails, use **Download PNG** instead. |
 | Window mode captures the wrong element | Hover detection uses `elementFromPoint`; on complex pages (iframes, shadow DOM) it may pick an unexpected element. Try Rectangle mode instead. |
 | Changes to code don't take effect | After editing files, go to `chrome://extensions/`, find vNote, and click the **⟳ Refresh** icon. |
+| Changes to `config.json` don't take effect | Edit `config.json`, then reopen the side panel or start a new capture. No extension restart is required. |
 | Start Capture button does nothing | Make sure you're on a regular webpage (not a Chrome internal page). Refresh the page and try again. |
 | Zoom shakes the image | The image source is now only updated when it actually changes. If shaking persists, refresh the side panel. |
 | Controls disappear off the bottom | The preview panel now fills remaining space and scrolls internally; Zoom, Highlight options, and Actions stay pinned at the bottom. |

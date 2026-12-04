@@ -22,7 +22,7 @@ let config = {
     brushSize: 6,
     brushSizeMin: 2,
     brushSizeMax: 40,
-    annotationFont: "'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', 'Brush Script MT', cursive",
+    annotationFont: "Arial, 'Helvetica Neue', Helvetica, sans-serif",
     colors: { yellow: "#ffd60a", red: "#ff4d4d", green: "#22c55e", blue: "#2563eb", black: "#0a0a0a" },
   },
   viewer: { zoomMin: 25, zoomMax: 500, zoomStep: 25, defaultZoom: 100 },
@@ -83,8 +83,10 @@ const modeBadge = document.getElementById("mode-badge");
 const copyBtn = document.getElementById("copy-btn");
 const downloadBtn = document.getElementById("download-btn");
 const emailBtn = document.getElementById("email-btn");
+const shareBtn = document.getElementById("share-btn");
 const defaultModeSelect = document.getElementById("default-mode-select");
 const clearHighlightsBtn = document.getElementById("clear-highlights");
+const resetCaptureBtn = document.getElementById("reset-capture");
 const brushSizeInput = document.getElementById("brush-size");
 
 const zoomSlider = document.getElementById("zoom-slider");
@@ -103,7 +105,9 @@ const MODE_LABELS = {
 
 let HIGHLIGHT_COLORS = { ...config.highlight.colors };
 let ANNOTATION_FONT = config.highlight.annotationFont;
-let HIGHLIGHT_SHAPES = ["pen", "rect", "circle", "oval", "text", "erase"];
+let HIGHLIGHT_SHAPES = config.highlight.shapes || ["pen", "rect", "circle", "oval", "text", "erase"];
+let TEXT_BG_COLOR = config.highlight.textBgColor || "#ffd700";   // post-it note background for text annotations
+let TEXT_TEXT_COLOR = config.highlight.textTextColor || "#000000"; // text color for text annotations
 
 let latestDataUrl = null;
 let latestBlob = null;
@@ -111,8 +115,9 @@ let highlightCtx = null;
 let highlightColor = HIGHLIGHT_COLORS.yellow;
 let textColor = HIGHLIGHT_COLORS.black; // text annotations default to black
 let highlightBrushSize = config.highlight.brushSize;
-let highlightShape = "pen"; // pen | rect | circle | oval | text
+let highlightShape = "pen"; // pen | rect | circle | oval | text | erase
 let highlightOpacity = config.highlight.defaultOpacity; // percent (0-100)
+let annotationFontSize = config.highlight.annotationFontSize; // px, for text annotations
 
 // The highlight layer lives at the image's natural resolution so copy/download
 // composite 1:1 with no rescaling drift.
@@ -137,6 +142,7 @@ let currentPenPoints = []; // natural coords for in-progress pen stroke
 // --- Text annotation ---
 let textActive = false; // whether the text overlay is currently open
 let textPosition = null; // natural coords where text will be placed
+let editingTextIndex = null; // index of text annotation being edited (null when creating)
 
 // --- Default capture mode (persisted) ---
 chrome.storage.local.get({ defaultCaptureMode: "rectangle" }, (res) => {
@@ -168,6 +174,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     config = deepMerge(config, changes[CONFIG_KEY].newValue);
     HIGHLIGHT_COLORS = { ...config.highlight.colors };
     ANNOTATION_FONT = config.highlight.annotationFont;
+    HIGHLIGHT_SHAPES = config.highlight.shapes || ["pen", "rect", "circle", "oval", "text", "erase"];
+    TEXT_BG_COLOR = config.highlight.textBgColor || "#ffd700";
+    TEXT_TEXT_COLOR = config.highlight.textTextColor || "#000000";
+    CANVAS_PAD = config.highlight.canvasPad || 40;
     highlightColor = HIGHLIGHT_COLORS.yellow;
     highlightOpacity = config.highlight.defaultOpacity;
     highlightBrushSize = config.highlight.brushSize;
@@ -205,6 +215,9 @@ chrome.runtime.onMessage.addListener((msg) => {
     copyBtn.disabled = false;
     downloadBtn.disabled = false;
     emailBtn.disabled = false;
+    shareBtn.disabled = false;
+    clearHighlightsBtn.disabled = false;
+    resetCaptureBtn.disabled = false;
     statusEl.textContent = msg.isFinal ? "Captured & copied" : "Previewing live...";
 
     // Reset highlights when a new capture arrives
@@ -282,7 +295,8 @@ zoomOutBtn.addEventListener("click", () => {
 
 // Padding (in natural pixels) around the image so highlights/annotations can
 // extend past the captured image bounds.
-const CANVAS_PAD = 40;
+// (Configurable: config.highlight.canvasPad; defaults to 40.)
+let CANVAS_PAD = config.highlight.canvasPad || 40;
 
 function getCanvasPadCss() {
   const scale = currentZoom / 100;
@@ -445,7 +459,9 @@ function drawHighlightEntryOn(ctx, h, offsetX, offsetY) {
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-  ctx.globalAlpha = h.opacity / 100;
+  // Text annotations always render at full opacity; only drawn highlights respect
+  // the configured opacity slider.
+  ctx.globalAlpha = h.type === "text" ? 1 : h.opacity / 100;
 
   const ox = offsetX || 0;
   const oy = offsetY || 0;
@@ -462,37 +478,47 @@ function drawHighlightEntryOn(ctx, h, offsetX, offsetY) {
   } else if (h.type === "text") {
     const ctxLocal = ctx || highlightCtx;
     const font = `${h.fontSize}px ${ANNOTATION_FONT}`;
+    const lines = h.text.split("\n");
     ctxLocal.save();
     ctxLocal.font = font;
-    const lineHeight = h.fontSize * 1.25;
-    const lines = h.text.split("\n");
-    let tw = 0;
-    for (const line of lines) {
-      tw = Math.max(tw, ctxLocal.measureText(line).width);
-    }
-    const th = lines.length * lineHeight;
-    ctxLocal.restore();
-
     const padX = 8;
     const padY = 6;
-    const bgX = h.x + ox - padX;
-    const bgY = h.y + oy - padY;
+    // Round coordinates to whole pixels so text and background stay sharp
+    // (subpixel positions cause blurry antialiasing).
+    const x = Math.round(h.x + ox);
+    const y = Math.round(h.y + oy);
+    const bgX = x - padX;
+    const bgY = y - padY;
+    const tw = Math.max(...lines.map(line => Math.round(ctxLocal.measureText(line).width)));
     const bgW = tw + padX * 2;
-    const bgH = th + padY * 2;
+    const fs = Math.round(h.fontSize);
+    const lineHeight = fs * 1.25;
+    const bgH = lines.length * lineHeight + padY * 2;
 
-    // Post-it note background (deep canary yellow, sharp sticky-note edges)
+    // Post-it note background (configurable via config.highlight.textBgColor)
     ctxLocal.save();
-    ctxLocal.fillStyle = "#ffd700"; // deep canary yellow
+    ctxLocal.fillStyle = TEXT_BG_COLOR;
     ctxLocal.globalAlpha = (h.opacity / 100) * 0.95;
     ctxLocal.fillRect(bgX, bgY, bgW, bgH);
     ctxLocal.restore();
 
-    // Text on top — sharp black contrast for readability
-    ctxLocal.fillStyle = "#000000";
-    ctxLocal.font = font;
+    // Small black triangle in the top-left corner — the "click here to edit" handle.
+    ctxLocal.save();
+    ctxLocal.fillStyle = TEXT_TEXT_COLOR;
+    const mk = 7; // marker size in px
+    ctxLocal.beginPath();
+    ctxLocal.moveTo(bgX + mk, bgY);
+    ctxLocal.lineTo(bgX, bgY + mk);
+    ctxLocal.lineTo(bgX + mk, bgY + mk);
+    ctxLocal.fill();
+    ctxLocal.restore();
+
+    // Text on top — sharp contrast for readability (configurable via config.highlight.textTextColor)
+    ctxLocal.fillStyle = TEXT_TEXT_COLOR;
+    ctxLocal.font = `${fs}px ${ANNOTATION_FONT}`;
     ctxLocal.textBaseline = "top";
     for (let li = 0; li < lines.length; li++) {
-      ctxLocal.fillText(lines[li], h.x + ox, h.y + oy + li * lineHeight);
+      ctxLocal.fillText(lines[li], x, y + li * lineHeight);
     }
   } else {
     ctx.lineWidth = h.size;
@@ -565,11 +591,17 @@ function pointInEntry(h, px, py) {
     if (!ctx) return false;
     ctx.save();
     ctx.font = `${h.fontSize}px ${ANNOTATION_FONT}`;
-    const metrics = ctx.measureText(h.text);
-    const textWidth = metrics.width || h.fontSize * 0.6 * h.text.length;
-    const textHeight = h.fontSize;
+    const lineHeight = h.fontSize * 1.25;
+    const lines = h.text.split("\n");
+    let textWidth = 0;
+    for (const line of lines) {
+      textWidth = Math.max(textWidth, ctx.measureText(line).width);
+    }
+    const textHeight = lines.length * lineHeight;
     ctx.restore();
-    return pointInRect(px, py, h.x, h.y, h.x + textWidth, h.y + textHeight);
+    const padX = 8;
+    const padY = 6;
+    return pointInRect(px, py, h.x - padX, h.y - padY, h.x + textWidth + padX, h.y + textHeight + padY);
   }
 
   // rect, circle, oval — use bounding box for hit testing
@@ -585,6 +617,24 @@ function removeHighlightAt(px, py) {
     }
   }
   return false;
+}
+
+// Find the topmost annotation index whose bounds contain (px, py). Returns null
+// if nothing is hit.
+function findHighlightIndexAt(px, py) {
+  for (let i = highlights.length - 1; i >= 0; i--) {
+    if (pointInEntry(highlights[i], px, py)) return i;
+  }
+  return null;
+}
+
+// True if (px, py) is in the top-left corner edit marker of a text note.
+function pointInTextMarker(h, px, py) {
+  if (!h || h.type !== "text") return false;
+  const padX = 8;
+  const padY = 6;
+  const mk = 7; // matches the marker drawn in drawHighlightEntryOn
+  return px >= h.x - padX && px <= h.x - padX + mk && py >= h.y - padY && py <= h.y - padY + mk;
 }
 
 function startHighlight(e) {
@@ -607,13 +657,32 @@ function startHighlight(e) {
   }
 
   if (highlightShape === "text") {
-    // Open the multi-line text annotation dialog.
-    textPosition = pt;
+    // Click on an existing text note to edit it; otherwise place a new one.
+    const hitIndex = findHighlightIndexAt(pt.x, pt.y);
+    const hitIsText = hitIndex !== null && highlights[hitIndex].type === "text";
+    // The edit marker is the top-left corner of the note; require clicking there
+    // to open the editor (clicking elsewhere with the text tool places a new note).
+    const hitMarker = hitIsText && pointInTextMarker(highlights[hitIndex], pt.x, pt.y);
+    if (hitMarker) {
+      editingTextIndex = hitIndex;
+      const h = highlights[hitIndex];
+      const input = document.getElementById("text-annotation-input");
+      input.value = h.text;
+      const fsInput = document.getElementById("annotation-font-size");
+      const fsValue = document.getElementById("annotation-font-size-value");
+      if (fsInput) { fsInput.value = h.fontSize || annotationFontSize; fsInput.dispatchEvent(new Event("input")); }
+      if (fsValue) fsValue.textContent = fsInput ? fsInput.value : annotationFontSize;
+    } else {
+      editingTextIndex = null;
+      textPosition = pt;
+      const input = document.getElementById("text-annotation-input");
+      input.value = "";
+      const fsInput = document.getElementById("annotation-font-size");
+      if (fsInput) { fsInput.value = annotationFontSize; fsInput.dispatchEvent(new Event("input")); }
+    }
     const modal = document.getElementById("text-annotation-modal");
-    const input = document.getElementById("text-annotation-input");
-    input.value = "";
     modal.style.display = "flex";
-    input.focus();
+    document.getElementById("text-annotation-input").focus();
     // Do not commit here — the OK/Cancel buttons handle it.
     return;
   }
@@ -679,6 +748,11 @@ function applySettingsFromConfig() {
   highlightBrushSize = config.highlight.brushSize;
   highlightOpacity = config.highlight.defaultOpacity;
   currentZoom = config.viewer.defaultZoom;
+  annotationFontSize = config.highlight.annotationFontSize;
+  ANNOTATION_FONT = config.highlight.annotationFont;
+  TEXT_BG_COLOR = config.highlight.textBgColor || "#ffd700";
+  TEXT_TEXT_COLOR = config.highlight.textTextColor || "#000000";
+  CANVAS_PAD = config.highlight.canvasPad || 40;
 
   if (brushSizeInput) brushSizeInput.min = config.highlight.brushSizeMin;
   if (brushSizeInput) brushSizeInput.max = config.highlight.brushSizeMax;
@@ -693,6 +767,15 @@ function applySettingsFromConfig() {
   const opacityValue = document.getElementById("opacity-value");
   if (opacityInput) opacityInput.value = highlightOpacity;
   if (opacityValue) opacityValue.textContent = `${highlightOpacity}%`;
+
+  const fontSizeInput = document.getElementById("annotation-font-size");
+  const fontSizeValue = document.getElementById("annotation-font-size-value");
+  if (fontSizeInput) {
+    fontSizeInput.min = config.highlight.annotationFontSizeMin;
+    fontSizeInput.max = config.highlight.annotationFontSizeMax;
+    fontSizeInput.value = annotationFontSize;
+  }
+  if (fontSizeValue) fontSizeValue.textContent = `${annotationFontSize}`;
 
   syncColorChips();
   applyZoom();
@@ -712,18 +795,31 @@ function syncColorChips() {
 // --- Text annotation dialog ---
 function commitTextAnnotation() {
   const input = document.getElementById("text-annotation-input");
-  const text = input.value;
-  if (textPosition && text.trim() !== "") {
+  // Normalize pasted line endings (CRLF / CR) so each new line is a single break.
+  const text = input.value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const fsInput = document.getElementById("annotation-font-size");
+  const fontSize = Math.max(
+    config.highlight.annotationFontSizeMin || 8,
+    Math.min(config.highlight.annotationFontSizeMax || 72, parseInt(fsInput ? fsInput.value : annotationFontSize, 10) || annotationFontSize)
+  );
+  if (textPosition && text.trim() !== "" && editingTextIndex === null) {
     highlights.push({
       type: "text",
       color: textColor,
       size: highlightBrushSize,
       opacity: highlightOpacity,
-      fontSize: Math.max(12, highlightBrushSize * 2),
+      fontSize: fontSize,
       x: textPosition.x,
       y: textPosition.y,
       text: text.trim(),
     });
+    redrawAllHighlights();
+  } else if (editingTextIndex !== null && text.trim() !== "") {
+    const h = highlights[editingTextIndex];
+    h.text = text.trim();
+    h.fontSize = fontSize;
+    h.color = textColor;
+    h.opacity = highlightOpacity;
     redrawAllHighlights();
   }
   closeTextModal();
@@ -733,6 +829,7 @@ function closeTextModal() {
   const modal = document.getElementById("text-annotation-modal");
   if (modal) modal.style.display = "none";
   textPosition = null;
+  editingTextIndex = null;
 }
 
 document.getElementById("text-modal-ok")?.addEventListener("click", commitTextAnnotation);
@@ -749,6 +846,7 @@ for (const shapeId of HIGHLIGHT_SHAPES) {
     btn.classList.add("active");
     btn.setAttribute("aria-pressed", "true");
     endHighlight();
+    redrawAllHighlights();
   });
 }
 
@@ -775,12 +873,42 @@ opacityInput.addEventListener("input", () => {
   redrawAllHighlights();
 });
 
+const fontSizeInput = document.getElementById("annotation-font-size");
+const fontSizeValue = document.getElementById("annotation-font-size-value");
+if (fontSizeInput && fontSizeValue) {
+  fontSizeInput.addEventListener("input", () => {
+    annotationFontSize = parseInt(fontSizeInput.value, 10) || config.highlight.annotationFontSize;
+    fontSizeValue.textContent = `${annotationFontSize}`;
+  });
+}
+
 clearHighlightsBtn.addEventListener("click", () => {
   highlights = [];
   currentPenPoints = [];
   shapeStart = null;
   shapeCurrent = null;
   clearHighlightCanvas();
+});
+
+resetCaptureBtn?.addEventListener("click", () => {
+  latestDataUrl = null;
+  latestBlob = null;
+  previewImg.src = "";
+  previewImg.style.display = "none";
+  placeholder.style.display = "block";
+  highlightCanvas.style.display = "none";
+  highlights = [];
+  currentPenPoints = [];
+  shapeStart = null;
+  shapeCurrent = null;
+  clearHighlightCanvas();
+  copyBtn.disabled = true;
+  downloadBtn.disabled = true;
+  emailBtn.disabled = true;
+  shareBtn.disabled = true;
+  clearHighlightsBtn.disabled = true;
+  resetCaptureBtn.disabled = true;
+  statusEl.textContent = "Capture cleared.";
 });
 
 // --- Start Capture button ---
@@ -938,6 +1066,14 @@ emailBtn.addEventListener("click", async () => {
     const blob = await getHighlightedBlob();
     if (!blob) throw new Error("No image data available");
 
+    // Copy the image to the clipboard so it can be pasted into Gmail/Outlook webmail compose windows.
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    } catch (err) {
+      console.warn("[vNote] Could not copy image to clipboard:", err);
+    }
+
+    // Download the image as a fallback attachment.
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -955,14 +1091,77 @@ emailBtn.addEventListener("click", async () => {
 
     const subject = encodeURIComponent("vNote Capture");
     const body = encodeURIComponent(
-      "Hi,\n\nI've captured a screenshot using vNote. The image is attached to this email.\n\nBest regards"
+      "Hi,\n\nI've captured a screenshot using vNote. The image has been copied to your clipboard — paste it into this email, or attach the downloaded file from your Downloads folder.\n\nBest regards"
     );
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
 
-    statusEl.textContent = "Image downloaded — attach it in your email";
+    statusEl.textContent = "Image copied to clipboard — paste it into your email";
   } catch (err) {
     console.error("Failed to email capture:", err);
     statusEl.textContent = "Email failed";
+  }
+});
+
+// --- Share Capture ---
+shareBtn.addEventListener("click", async () => {
+  if (!latestDataUrl) return;
+  try {
+    const blob = await getHighlightedBlob();
+    if (!blob) throw new Error("No image data available");
+
+    // Prefer the Web Share API so the user can share to any app on their device.
+    if (navigator.share) {
+      const file = new File([blob], `vnote-capture-${Date.now()}.png`, { type: "image/png" });
+      try {
+        await navigator.share({
+          files: [file],
+          title: "vNote Capture",
+          text: "Check out this capture from vNote.",
+        });
+        statusEl.textContent = "Shared!";
+        return;
+      } catch (err) {
+        // User cancelled or Web Share doesn't support files — fall through to options.
+        console.warn("[vNote] Web Share fallback:", err);
+      }
+    }
+
+    // Fallback: copy to clipboard and show simple share options.
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    statusEl.textContent = "Image copied — choose a share option below.";
+
+    const text = encodeURIComponent("Check out this capture from vNote.");
+    const url = encodeURIComponent(window.location.href);
+
+    // Build a tiny inline share menu.
+    const existing = document.getElementById("share-menu");
+    if (existing) existing.remove();
+
+    const menu = document.createElement("div");
+    menu.id = "share-menu";
+    menu.style.cssText = "position:fixed;top:45px;right:16px;z-index:1001;background:#1c1c20;border:1px solid #2c2c32;border-radius:8px;padding:8px;box-shadow:0 8px 24px rgba(0,0,0,0.45);display:flex;flex-direction:column;gap:6px;min-width:160px;";
+    menu.innerHTML = `
+      <div style="font-size:11px;color:#a1a1aa;padding-bottom:6px;border-bottom:1px solid #2c2c32;margin-bottom:6px;">Share via</div>
+      <a href="mailto:?subject=${encodeURIComponent("vNote Capture")}&body=${encodeURIComponent("Hi, check out this capture from vNote.\n\nThe image has been copied to your clipboard — paste it into this email.")}" target="_blank" style="display:block;padding:8px 12px;font-size:12px;color:#f4f4f5;text-decoration:none;border-radius:4px;">Email</a>
+      <a href="https://wa.me/?text=${text}" target="_blank" style="display:block;padding:8px 12px;font-size:12px;color:#f4f4f5;text-decoration:none;border-radius:4px;">WhatsApp</a>
+    `;
+    menu.style.position = "fixed";
+    menu.style.top = "45px";
+    menu.style.right = "16px";
+    document.body.appendChild(menu);
+
+    // Auto-remove menu when clicking outside.
+    const dismiss = (e) => {
+      if (!menu.contains(e.target)) {
+        menu.remove();
+        document.removeEventListener("click", dismiss);
+      }
+    };
+    setTimeout(() => document.addEventListener("click", dismiss), 50);
+
+  } catch (err) {
+    console.error("Failed to share capture:", err);
+    statusEl.textContent = "Share failed";
   }
 });
 
@@ -977,6 +1176,14 @@ function initHighlightCanvas() {
   highlightCanvas.addEventListener("mousemove", drawHighlight);
   highlightCanvas.addEventListener("mouseup", endHighlight);
   highlightCanvas.addEventListener("mouseleave", endHighlight);
+
+  // Show a hand pointer when hovering over a text note's edit marker so the
+  // user knows they can click to edit that annotation.
+  highlightCanvas.addEventListener("mousemove", (e) => {
+    const pt = getPointerPos(e);
+    const overMarker = highlights.some(h => h.type === "text" && pointInTextMarker(h, pt.x, pt.y));
+    highlightCanvas.style.cursor = overMarker ? "pointer" : "";
+  });
 
   const resizeObserver = new ResizeObserver(() => {
     if (previewImg.complete && previewImg.naturalWidth > 0) {
@@ -1087,4 +1294,8 @@ loadConfig().then(() => {
   initHighlightCanvas();
   initPan();
   initAccordions();
+  chrome.runtime.getManifest().then((m) => {
+    const el = document.getElementById("app-version");
+    if (el && m.version) el.textContent = `v${m.version}`;
+  });
 });

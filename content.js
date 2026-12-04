@@ -13,6 +13,40 @@
   const ROOT_ID = "lasso-capture-root";
   if (document.getElementById(ROOT_ID)) return;
 
+  // --- Config (loaded from config.json via the extension) ---
+  // Captured-page overlay defaults; merged on top of the side panel config so a
+  // single edit to config.json changes both the overlay and the viewer.
+  let CAPTURE_CONFIG = {
+    overlayDimColor: "rgba(0, 0, 0, 0.35)",
+    selectionStrokeColor: "#00e5ff",
+    selectionLineWidth: 2,
+    selectionLineDash: [6, 4],
+    previewThrottleMs: 50,
+    format: "png",
+  };
+
+  async function loadCaptureConfig() {
+    try {
+      const res = await fetch(chrome.runtime.getURL("config.json"), { cache: "no-store" });
+      if (res.ok) {
+        const loaded = await res.json();
+        const c = loaded && loaded.capture;
+        if (c) {
+          CAPTURE_CONFIG = {
+            overlayDimColor: c.overlayDimColor ?? CAPTURE_CONFIG.overlayDimColor,
+            selectionStrokeColor: c.selectionStrokeColor ?? CAPTURE_CONFIG.selectionStrokeColor,
+            selectionLineWidth: c.selectionLineWidth ?? CAPTURE_CONFIG.selectionLineWidth,
+            selectionLineDash: c.selectionLineDash ?? CAPTURE_CONFIG.selectionLineDash,
+            previewThrottleMs: c.previewThrottleMs ?? CAPTURE_CONFIG.previewThrottleMs,
+            format: c.format ?? CAPTURE_CONFIG.format,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn("[vNote] Could not load capture config, using defaults:", err);
+    }
+  }
+
   // --- State ---
   let mode = "rectangle";
   let isDrawing = false;
@@ -199,7 +233,7 @@
     // captured image used for the crop.
     ctx.drawImage(screenshotImg, 0, 0, window.innerWidth, window.innerHeight);
 
-    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+    ctx.fillStyle = CAPTURE_CONFIG.overlayDimColor;
     ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
     const box = getActiveRect();
@@ -223,9 +257,9 @@
         ctx.fill();
 
         ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "#00e5ff";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = CAPTURE_CONFIG.selectionStrokeColor;
+        ctx.lineWidth = CAPTURE_CONFIG.selectionLineWidth;
+        ctx.setLineDash(CAPTURE_CONFIG.selectionLineDash);
         ctx.stroke();
         ctx.restore();
 
@@ -237,9 +271,9 @@
         ctx.fillRect(x, y, w, h);
 
         ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "#00e5ff";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = CAPTURE_CONFIG.selectionStrokeColor;
+        ctx.lineWidth = CAPTURE_CONFIG.selectionLineWidth;
+        ctx.setLineDash(CAPTURE_CONFIG.selectionLineDash);
         ctx.strokeRect(x, y, w, h);
         ctx.restore();
 
@@ -251,8 +285,8 @@
         ctx.fillRect(x, y, w, h);
 
         ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "#00e5ff";
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = CAPTURE_CONFIG.selectionStrokeColor;
+        ctx.lineWidth = CAPTURE_CONFIG.selectionLineWidth;
         ctx.setLineDash([]);
         ctx.strokeRect(x, y, w, h);
         ctx.restore();
@@ -446,6 +480,8 @@
       throw new Error("No screenshot URL provided");
     }
 
+    await loadCaptureConfig();
+
     screenshotImg = new Image();
     screenshotImg.src = screenshotUrl;
     await new Promise((resolve, reject) => {
@@ -502,7 +538,7 @@
         renderOverlay();
 
         const now = performance.now();
-        if (now - lastPreviewTime > 50) {
+        if (now - lastPreviewTime > CAPTURE_CONFIG.previewThrottleMs) {
           lastPreviewTime = now;
           sendLivePreview(false);
         }
@@ -520,7 +556,7 @@
       renderOverlay();
 
       const now = performance.now();
-      if (now - lastPreviewTime > 50) {
+      if (now - lastPreviewTime > CAPTURE_CONFIG.previewThrottleMs) {
         lastPreviewTime = now;
         sendLivePreview(false);
       }

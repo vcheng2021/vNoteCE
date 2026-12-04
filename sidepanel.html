@@ -17,7 +17,7 @@
       flex-direction: column;
       gap: 12px;
       height: 100vh;
-      overflow: hidden;
+      overflow-y: auto;
     }
 
     .header {
@@ -25,6 +25,27 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+    }
+
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .header-center {
+      display: flex;
+      justify-content: center;
+      flex: 1;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      justify-content: flex-end;
     }
 
     h1 {
@@ -291,6 +312,75 @@
       border-color: #6b7280;
     }
 
+    /* Square icon buttons for the action row — visible background so icons show */
+    button.secondary[id="copy-btn"],
+    button.secondary[id="download-btn"],
+    button.secondary[id="email-btn"],
+    button.secondary[id="share-btn"] {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #1c1c20;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button.primary[id="copy-btn"] {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #00e5ff;
+      border: 1px solid #00e5ff;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Make dark icons visible on dark button backgrounds */
+    button.secondary[id="download-btn"] img.shape-icon,
+    button.secondary[id="email-btn"] img.shape-icon,
+    button.secondary[id="share-btn"] img.shape-icon {
+      filter: invert(1) grayscale(1) brightness(1.3);
+      width: 20px;
+      height: 20px;
+    }
+
+    /* Dark icons stay dark on the bright copy button */
+    button.primary[id="copy-btn"] img.shape-icon {
+      filter: grayscale(0.3);
+      width: 20px;
+      height: 20px;
+    }
+
+    button.secondary:disabled img.shape-icon {
+      opacity: 0.4;
+    }
+
+    /* Trash and Reset icon buttons — square, light icons on dark bg */
+    button[id="clear-highlights"],
+    button[id="reset-capture"] {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      background: #1c1c20;
+      border: 1px solid #3f3f46;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button[id="clear-highlights"] img.shape-icon,
+    button[id="reset-capture"] img.shape-icon {
+      filter: invert(1) grayscale(1) brightness(1.3);
+      width: 20px;
+      height: 20px;
+    }
+
     button.icon-btn {
       width: 30px;
       height: 30px;
@@ -303,6 +393,12 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
+    }
+
+    button.icon-btn.capture-btn {
+      width: 60px;
+      height: 60px;
+      font-size: 30px;
     }
 
     button.icon-btn:hover {
@@ -486,11 +582,11 @@
 </head>
 <body>
   <div class="header">
-    <h1>vNote Capture</h1>
+    <h1>vNote Capture <span id="app-version" style="font-size:11px;font-weight:400;color:#a1a1aa;margin-left:6px;">v2.1.0</span></h1>
     <div class="meta">
       <span id="mode-badge" class="badge">Rectangle</span>
       <span id="status">Waiting...</span>
-      <button type="button" id="start-capture" class="icon-btn" title="Start Capture">📷</button>
+      <button type="button" id="start-capture" class="icon-btn capture-btn" title="Start Capture">📷</button>
       <button type="button" id="info-btn" class="info-btn" title="Keyboard shortcuts">ℹ️</button>
     </div>
   </div>
@@ -560,7 +656,7 @@
   <!-- Accordion: highlight options (collapsed by default) -->
   <div class="accordion">
     <div class="accordion-header" id="accordion-highlight-header" aria-expanded="false" aria-controls="accordion-highlight-content">
-      Highlight options
+      Markup options
       <span class="arrow">▾</span>
     </div>
     <div class="accordion-content" id="accordion-highlight-content">
@@ -595,18 +691,33 @@
           <div class="color-chip" id="color-black" style="background:#0a0a0a;" title="Black" aria-label="Black highlight"></div>
         </div>
 
-        <div style="display:flex;align-items:center;gap:6px;">
-          <span style="font-size:11px;color:#a1a1aa;">Size</span>
-          <input type="range" id="brush-size" min="2" max="40" value="6" class="brush-slider" />
+        <div style="border:1px solid #3f3f46;border-radius:6px;background:#141416;padding:6px 8px;display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-size:11px;color:#a1a1aa;">Note size</span>
+              <input type="range" id="annotation-font-size" min="8" max="72" value="16" class="brush-slider" />
+              <span id="annotation-font-size-value" style="font-size:11px;color:#a1a1aa;min-width:24px;">16</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-size:11px;color:#a1a1aa;">Highlight Size</span>
+              <input type="range" id="brush-size" min="2" max="40" value="6" class="brush-slider" />
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span style="font-size:11px;color:#a1a1aa;">Opacity</span>
+            <input type="range" id="highlight-opacity" min="0" max="100" value="85" class="brush-slider" />
+            <span id="opacity-value" style="font-size:11px;color:#a1a1aa;min-width:24px;">85%</span>
+          </div>
         </div>
 
-        <div style="display:flex;align-items:center;gap:6px;">
-          <span style="font-size:11px;color:#a1a1aa;">Opacity</span>
-          <input type="range" id="highlight-opacity" min="0" max="100" value="85" class="brush-slider" />
-          <span id="opacity-value" style="font-size:11px;color:#a1a1aa;min-width:24px;">85%</span>
+        <div style="border:1px solid #3f3f46;border-radius:6px;background:#141416;padding:6px 8px;display:flex;gap:8px;">
+          <button type="button" class="btn-clear-highlights" id="clear-highlights" disabled title="Clear Highlights">
+            <img class="shape-icon" src="icons/trash.png" alt="Clear Highlights" />
+          </button>
+          <button type="button" class="secondary" id="reset-capture" disabled title="Reset Capture">
+            <img class="shape-icon" src="icons/reset.png" alt="Reset Capture" />
+          </button>
         </div>
-
-        <button type="button" class="btn-clear-highlights" id="clear-highlights">Clear Highlights</button>
       </div>
     </div>
   </div>
@@ -618,10 +729,19 @@
       <span class="arrow">▾</span>
     </div>
     <div class="accordion-content" id="accordion-actions-content">
-      <div style="display:flex;gap:10px;">
-        <button type="button" class="primary" id="copy-btn" disabled title="Copy Image to Clipboard">Copy Image to Clipboard</button>
-        <button type="button" class="secondary" id="download-btn" disabled title="Download PNG">Download PNG</button>
-        <button type="button" class="secondary" id="email-btn" disabled title="Email Capture">Email Capture</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="primary" id="copy-btn" disabled title="Copy Image to Clipboard">
+          <img class="shape-icon" src="icons/copy.png" alt="Copy" onerror="this.style.display='none';this.parentElement.textContent='📋';" />
+        </button>
+        <button type="button" class="secondary" id="download-btn" disabled title="Download PNG">
+          <img class="shape-icon" src="icons/download.png" alt="Download" onerror="this.style.display='none';this.parentElement.textContent='⬇';" />
+        </button>
+        <button type="button" class="secondary" id="email-btn" disabled title="Email Capture">
+          <img class="shape-icon" src="icons/mail.png" alt="Email" onerror="this.style.display='none';this.parentElement.textContent='✉';" />
+        </button>
+        <button type="button" class="secondary" id="share-btn" disabled title="Share Capture">
+          <img class="shape-icon" src="icons/share.png" alt="Share" onerror="this.style.display='none';this.parentElement.textContent='⤴';" />
+        </button>
         <button type="button" class="secondary" id="more-features-btn" disabled title="Pro Version">More Features</button>
       </div>
     </div>

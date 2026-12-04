@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "vNote",
-  "version": "1.0.1",
+  "version": "2.1.0",
   "description": "Capture browser details, annotate, highlight, save to image, email, and copy to clipboard. All in one screen, no context switching.",
   "icons": {
     "16": "icons/icon16.png",
